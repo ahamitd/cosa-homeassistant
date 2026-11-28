@@ -71,6 +71,8 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._endpoints = endpoints
                     if len(endpoints) == 1:
                         endpoint = endpoints[0]
+                        await self.async_set_unique_id(str(endpoint.get("id")))
+                        self._abort_if_unique_id_configured()
                         return self.async_create_entry(
                             title=endpoint.get("name", "COSA"),
                             data={
@@ -100,6 +102,8 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Cihaz seçimi adımı."""
         if user_input is not None:
             endpoint_id = user_input[CONF_ENDPOINT_ID]
+            await self.async_set_unique_id(str(endpoint_id))
+            self._abort_if_unique_id_configured()
 
             endpoint_name = "COSA"
             for ep in self._endpoints:

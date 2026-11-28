@@ -10,7 +10,7 @@ CONF_ENDPOINT_ID = "endpoint_id"
 
 # API Konfigürasyonu
 API_BASE_URL = "https://kiwi-api.nuvia.com.tr"
-API_TIMEOUT = 60
+API_TIMEOUT = 5
 
 # API Endpoint'leri
 ENDPOINT_LOGIN = "/api/users/login"

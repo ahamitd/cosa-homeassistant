@@ -126,3 +126,12 @@ async def test_unload(hass, config_entry, mock_api):
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_setup_backfills_unique_id(hass, config_entry, mock_api):
+    assert config_entry.unique_id is None
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.unique_id == "ep1"

@@ -37,6 +37,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data.get(CONF_PASSWORD),
     )
     endpoint_id = entry.data.get(CONF_ENDPOINT_ID)
+    if entry.unique_id is None and endpoint_id:
+        # Entries created before 1.0.7 have no unique_id; backfill it so duplicates are caught.
+        hass.config_entries.async_update_entry(entry, unique_id=str(endpoint_id))
 
     try:
         await api.login()
