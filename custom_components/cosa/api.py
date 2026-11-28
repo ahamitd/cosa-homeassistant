@@ -19,9 +19,12 @@ from .const import (
     ENDPOINT_GET_FORECAST,
     ENDPOINT_SET_DEVICE_SETTINGS,
     ENDPOINT_SET_COMBI_SETTINGS,
+    ENDPOINT_GET_REPORTS,
     HEADER_USER_AGENT,
     HEADER_CONTENT_TYPE,
     HEADER_PROVIDER,
+    ERROR_INVALID_CREDENTIALS,
+    TOKEN_ERROR_CODES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,13 +40,38 @@ class CosaAuthError(CosaAPIError):
     pass
 
 
+def _error_code(data: dict[str, Any]) -> Optional[int]:
+    if data.get("ok") != 0:
+        return None
+    try:
+        return int(data.get("code"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_token_error(status: int, data: dict[str, Any]) -> bool:
+    return status in (401, 403) or _error_code(data) in TOKEN_ERROR_CODES
+
+
 class CosaAPI:
     """COSA Termostat API İstemcisi."""
 
-    def __init__(self, session: Optional[aiohttp.ClientSession] = None) -> None:
+    def __init__(
+        self,
+        session: Optional[aiohttp.ClientSession] = None,
+        email: Optional[str] = None,
+        password: Optional[str] = None,
+    ) -> None:
         self._session = session
         self._own_session = False
+        self._email = email
+        self._password = password
         self._token: Optional[str] = None
+        self._login_lock = asyncio.Lock()
+
+    @property
+    def token(self) -> Optional[str]:
+        return self._token
 
     async def _get_session(self) -> aiohttp.ClientSession:
         """Session al veya oluştur."""
@@ -66,111 +94,104 @@ class CosaAPI:
             "Accept": "*/*",
         }
 
-    def _get_auth_headers(self, token: Optional[str] = None) -> dict[str, str]:
+    def _get_auth_headers(self) -> dict[str, str]:
         headers = self._get_base_headers()
-        use_token = token or self._token
-        if use_token:
-            headers["authtoken"] = use_token
+        if self._token:
+            headers["authtoken"] = self._token
         return headers
 
-    async def login(self, email: str, password: str) -> dict[str, Any]:
-        """Login ve token al."""
+    async def _raw_post(
+        self, path: str, payload: dict[str, Any], headers: dict[str, str]
+    ) -> tuple[int, dict[str, Any]]:
         session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_LOGIN}"
-        payload = {"email": email, "password": password}
-        
         try:
             async with session.post(
-                url, json=payload, headers=self._get_base_headers(),
+                f"{API_BASE_URL}{path}",
+                json=payload,
+                headers=headers,
                 timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
             ) as response:
-                data = await response.json()
-                
-                if data.get("ok") == 0:
-                    error_code = data.get("code", "unknown")
-                    return {"ok": False, "code": error_code}
-                
-                token = data.get("authToken")
-                if token:
-                    self._token = token
-                
-                return {"ok": True, "token": token}
-                
-        except aiohttp.ClientError as err:
+                if response.status in (401, 403):
+                    return response.status, {"ok": 0, "code": response.status}
+                data = await response.json(content_type=None)
+        except asyncio.TimeoutError as err:
+            raise CosaAPIError(f"Zaman aşımı: {path}") from err
+        except (aiohttp.ClientError, ValueError) as err:
             raise CosaAPIError(f"Bağlantı hatası: {err}") from err
+        if not isinstance(data, dict):
+            raise CosaAPIError(f"Beklenmeyen yanıt: {path}")
+        return response.status, data
 
-    async def get_endpoints(self, token: Optional[str] = None) -> list[dict[str, Any]]:
+    async def login(self) -> str:
+        """Kayıtlı bilgilerle login ol ve token'ı sakla."""
+        if not self._email or not self._password:
+            raise CosaAuthError("E-posta veya şifre yok")
+        _, data = await self._raw_post(
+            ENDPOINT_LOGIN,
+            {"email": self._email, "password": self._password},
+            self._get_base_headers(),
+        )
+        token = data.get("authToken")
+        if _error_code(data) == ERROR_INVALID_CREDENTIALS:
+            self._token = None
+            raise CosaAuthError("E-posta veya şifre hatalı")
+        if data.get("ok") == 0 or not token:
+            self._token = None
+            raise CosaAPIError(f"Login başarısız: {data.get('code', 'unknown')}")
+        self._token = token
+        return token
+
+    async def _relogin(self, stale_token: Optional[str]) -> None:
+        async with self._login_lock:
+            # Another request may have refreshed the token while we waited.
+            if self._token and self._token != stale_token:
+                return
+            await self.login()
+
+    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Yetkili istek at; token geçersizse bir kez yeniden login olup tekrar dene."""
+        if self._token is None:
+            await self._relogin(None)
+        used_token = self._token
+        status, data = await self._raw_post(path, payload, self._get_auth_headers())
+        if _is_token_error(status, data):
+            _LOGGER.debug("%s token reddedildi (%s), yeniden login deneniyor", path, data.get("code"))
+            await self._relogin(used_token)
+            status, data = await self._raw_post(path, payload, self._get_auth_headers())
+            if _is_token_error(status, data):
+                raise CosaAuthError(f"Yetki reddedildi: {path}")
+        return data
+
+    async def get_endpoints(self) -> list[dict[str, Any]]:
         """Endpoint listesini al."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_ENDPOINTS}"
-        
-        try:
-            async with session.post(
-                url, json={}, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                
-                if data.get("ok") == 0:
-                    return []
-                
-                return data.get("endpoints", [])
-                
-        except aiohttp.ClientError as err:
-            raise CosaAPIError(f"Bağlantı hatası: {err}") from err
+        data = await self._post(ENDPOINT_GET_ENDPOINTS, {})
+        if data.get("ok") == 0:
+            return []
+        return data.get("endpoints", [])
 
-    async def get_endpoint_detail(self, endpoint_id: str, token: Optional[str] = None) -> dict[str, Any]:
+    async def get_endpoint_detail(self, endpoint_id: str) -> dict[str, Any]:
         """Endpoint detaylarını al."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_ENDPOINT}"
-        payload = {"endpoint": endpoint_id}
-        
-        try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                
-                if data.get("ok") == 0:
-                    raise CosaAPIError(f"API hatası: {data.get('code')}")
-                
-                return data.get("endpoint", {})
-                
-        except aiohttp.ClientError as err:
-            raise CosaAPIError(f"Bağlantı hatası: {err}") from err
+        data = await self._post(ENDPOINT_GET_ENDPOINT, {"endpoint": endpoint_id})
+        if data.get("ok") == 0:
+            raise CosaAPIError(f"API hatası: {data.get('code')}")
+        return data.get("endpoint", {})
 
-    async def get_forecast(self, place_id: str, token: Optional[str] = None) -> dict[str, Any]:
+    async def get_forecast(self, place_id: str) -> dict[str, Any]:
         """Hava durumu tahminini al."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_FORECAST}"
-        payload = {"place": place_id}
-        
         try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                
-                if data.get("ok") == 0:
-                    return {}
-                
-                # Forecast API yanıtı: {"place": ..., "currently": {...}, "hourly": [...], "daily": [...], "ok": 1}
-                _LOGGER.debug("Forecast verisi alındı - hourly: %s", bool(data.get("hourly")))
-                return data
-                
-        except aiohttp.ClientError:
+            data = await self._post(ENDPOINT_GET_FORECAST, {"place": place_id})
+        except CosaAPIError as err:
+            _LOGGER.debug("Forecast alınamadı: %s", err)
             return {}
+        if data.get("ok") == 0:
+            return {}
+        return data
 
     async def set_mode(
         self, endpoint_id: str, mode: str, option: Optional[str] = None,
         duration: Optional[int] = None, rollback: Optional[dict[str, Any]] = None,
-        token: Optional[str] = None
     ) -> bool:
         """Mod değiştir (Turbo ve Havalandırma süreleri dahil)."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_SET_MODE}"
         payload: dict[str, Any] = {"endpoint": endpoint_id, "mode": mode}
         if option:
             payload["option"] = option
@@ -178,161 +199,83 @@ class CosaAPI:
             payload["duration"] = int(duration)
         if rollback:
             payload["rollback"] = rollback
-        
+
         _LOGGER.debug("set_mode payload: %s", payload)
-        
+        data = await self._post(ENDPOINT_SET_MODE, payload)
+        _LOGGER.debug("set_mode response: %s", data)
+        return data.get("ok") == 1
+
+    async def _post_command(self, path: str, payload: dict[str, Any]) -> bool:
+        _LOGGER.debug("%s payload: %s", path, payload)
         try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                _LOGGER.debug("set_mode response: %s", data)
-                return data.get("ok") == 1
-                
-        except aiohttp.ClientError as err:
-            raise CosaAPIError(f"Bağlantı hatası: {err}") from err
+            data = await self._post(path, payload)
+        except CosaAPIError as err:
+            _LOGGER.error("%s hatası: %s", path, err)
+            return False
+        _LOGGER.debug("%s response: %s", path, data)
+        return data.get("ok") == 1
 
     async def set_target_temperatures(
         self, endpoint_id: str,
         home: float, away: float, sleep: float, custom: float,
-        token: Optional[str] = None
     ) -> bool:
         """Hedef sıcaklıkları ayarla."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_SET_TARGET_TEMPERATURES}"
         payload = {
             "endpoint": endpoint_id,
             "targetTemperatures": {
                 "home": home, "away": away, "sleep": sleep, "custom": custom
             }
         }
-        
-        _LOGGER.debug("set_target_temperatures payload: %s", payload)
-        
-        try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                _LOGGER.info("set_target_temperatures response: %s", data)
-                return data.get("ok") == 1
-                
-        except asyncio.TimeoutError:
-            _LOGGER.warning("set_target_temperatures timeout - API yanıt vermiyor")
-            return False
-        except aiohttp.ClientError as err:
-            _LOGGER.error("set_target_temperatures error: %s", err)
-            return False
+        return await self._post_command(ENDPOINT_SET_TARGET_TEMPERATURES, payload)
 
     async def set_combi_settings(
-        self, endpoint_id: str, 
+        self, endpoint_id: str,
         combi_settings: Optional[dict] = None,
         child_lock: Optional[bool] = None,
-        token: Optional[str] = None
     ) -> bool:
         """Kombi ayarlarını (çalışma ve durma aralığı PID ayarları) ayarla."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_SET_COMBI_SETTINGS}"
-        
         settings = {}
         if combi_settings:
             for key, value in combi_settings.items():
                 if key not in ["cooling", "childLock"]:
                     settings[key] = value
-        
+
         if "heating" not in settings:
             settings["heating"] = True
-        
-        payload = {
+
+        payload: dict[str, Any] = {
             "endpoint": endpoint_id,
             "combiSettings": settings
         }
         if child_lock is not None:
             payload["childLock"] = child_lock
-        
-        _LOGGER.info("⚙️ Kombi ayarları API isteği: %s", payload)
-        
-        try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                _LOGGER.info("✅ Kombi ayarları API yanıtı: %s", data)
-                return data.get("ok") == 1
-                
-        except asyncio.TimeoutError:
-            _LOGGER.warning("⏱️ Kombi ayarları API timeout")
-            return False
-        except aiohttp.ClientError as err:
-            _LOGGER.error("❌ Kombi ayarları API hatası: %s", err)
-            return False
+        return await self._post_command(ENDPOINT_SET_COMBI_SETTINGS, payload)
 
     async def set_device_settings(
-        self, endpoint_id: str, 
+        self, endpoint_id: str,
         calibration: Optional[float] = None,
         open_window_enable: Optional[bool] = None,
         open_window_duration: Optional[int] = None,
-        token: Optional[str] = None
     ) -> bool:
         """Cihaz ayarlarını (kalibrasyon, açık pencere) ayarla."""
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_SET_DEVICE_SETTINGS}"
-        payload: dict[str, Any] = {
-            "endpoint": endpoint_id,
-        }
+        payload: dict[str, Any] = {"endpoint": endpoint_id}
         if calibration is not None:
             payload["calibration"] = round(float(calibration), 1)
         if open_window_enable is not None:
             payload["openWindowEnable"] = bool(open_window_enable)
         if open_window_duration is not None:
             payload["openWindowDuration"] = int(open_window_duration)
-        
-        _LOGGER.info("⚙️ Cihaz ayarları API isteği: %s", payload)
-        
-        try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                _LOGGER.info("✅ Cihaz ayarları API yanıtı: %s", data)
-                return data.get("ok") == 1
-                
-        except asyncio.TimeoutError:
-            _LOGGER.warning("⏱️ Cihaz ayarları API timeout")
-            return False
-        except aiohttp.ClientError as err:
-            _LOGGER.error("❌ Cihaz ayarları API hatası: %s", err)
-            return False
+        return await self._post_command(ENDPOINT_SET_DEVICE_SETTINGS, payload)
 
-    async def get_reports(self, endpoint_id: str, token: Optional[str] = None) -> dict[str, Any]:
+    async def get_reports(self, endpoint_id: str) -> dict[str, Any]:
         """Rapor verilerini al (son 24 saat)."""
-        from .const import ENDPOINT_GET_REPORTS
-        session = await self._get_session()
-        url = f"{API_BASE_URL}{ENDPOINT_GET_REPORTS}"
-        payload = {"endpoint": endpoint_id}
-        
         try:
-            async with session.post(
-                url, json=payload, headers=self._get_auth_headers(token),
-                timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
-            ) as response:
-                data = await response.json()
-                
-                if data.get("ok") == 0:
-                    _LOGGER.warning("Rapor verisi alınamadı")
-                    return {}
-                
-                
-                # API yanıtı: {"report": {"data": [...], "stats": {...}, "summary": {...}}, "ok": 1}
-                report = data.get("report", {})
-                _LOGGER.debug("Rapor verisi alındı - stats: %s, summary: %s", 
-                    bool(report.get("stats")), bool(report.get("summary")))
-                return report
-                
-        except aiohttp.ClientError as err:
+            data = await self._post(ENDPOINT_GET_REPORTS, {"endpoint": endpoint_id})
+        except CosaAPIError as err:
             _LOGGER.warning("Rapor verisi alınamadı: %s", err)
             return {}
+        if data.get("ok") == 0:
+            _LOGGER.warning("Rapor verisi alınamadı")
+            return {}
+        # {"report": {"data": [...], "stats": {...}, "summary": {...}}, "ok": 1}
+        return data.get("report", {})
