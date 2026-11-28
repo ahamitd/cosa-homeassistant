@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Hava durumu tahmini 30 dakikada, rapor verisi saatte bir çekiliyor (önceden her 15 saniyede 3 istek atılıyordu). Termostat durumu 15 saniyede bir güncellenmeye devam ediyor.
 - Tüm API çağrıları tek bir istek yardımcısından geçiyor; zaman aşımı ve bağlantı hataları `CosaAPIError` olarak yükseltiliyor.
+- Dış nem sensörü artık yüzde olarak gösteriliyor (API 0-1 arası oran dönüyordu, 0.96 yerine 96).
 - Minimum Home Assistant sürümü 2024.11.0.
 - iOS uygulamasının User-Agent'ı yerine entegrasyonun kendi User-Agent'ı gönderiliyor (API ikisini de aynı şekilde kabul ediyor).
 

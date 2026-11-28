@@ -135,3 +135,16 @@ async def test_setup_backfills_unique_id(hass, config_entry, mock_api):
     await hass.async_block_till_done()
 
     assert config_entry.unique_id == "ep1"
+
+
+async def test_outdoor_humidity_reported_as_percent(hass, config_entry, mock_api):
+    mock_api["forecast"].return_value = {"hourly": [{"humidity": 0.96}]}
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    humidity = [
+        s for s in hass.states.async_all("sensor")
+        if s.attributes.get("device_class") == "humidity" and s.state == "96.0"
+    ]
+    assert humidity

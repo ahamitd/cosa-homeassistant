@@ -289,9 +289,14 @@ class CosaOutdoorHumiditySensor(CosaBaseSensor):
     @property
     def native_value(self) -> float | None:
         hourly = self._forecast.get("hourly", [])
-        if hourly:
-            return hourly[0].get("humidity")
-        return None
+        if not hourly:
+            return None
+        value = hourly[0].get("humidity")
+        if value is None:
+            return None
+        # Forecast reports humidity as a 0-1 fraction; the sensor unit is percent.
+        value = float(value)
+        return round(value * 100, 1) if value <= 1 else value
 
 
 class CosaWeatherSensor(CosaBaseSensor):
