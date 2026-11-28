@@ -15,6 +15,14 @@
         "data": {
           "endpoint_id": "Cihaz"
         }
+      },
+      "reauth_confirm": {
+        "title": "COSA Yeniden Giriş",
+        "description": "COSA oturumu doğrulanamadı. Hesap bilgilerinizi tekrar girin.",
+        "data": {
+          "email": "E-posta",
+          "password": "Şifre"
+        }
       }
     },
     "error": {
@@ -24,7 +32,8 @@
       "unknown": "Beklenmeyen hata"
     },
     "abort": {
-      "already_configured": "Cihaz zaten yapılandırılmış"
+      "already_configured": "Cihaz zaten yapılandırılmış",
+      "reauth_successful": "Yeniden giriş başarılı"
     }
   },
   "entity": {

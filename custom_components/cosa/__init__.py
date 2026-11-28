@@ -8,18 +8,21 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .api import CosaAPI, CosaAPIError
-from .const import DOMAIN, MODE_AUTO, MODE_SCHEDULE, MODE_TURBO, MODE_VENTILATION, OPTION_HOME
+from .api import CosaAPI, CosaAPIError, CosaAuthError
+from .const import CONF_ENDPOINT_ID, DOMAIN, MODE_AUTO, MODE_SCHEDULE, MODE_TURBO, MODE_VENTILATION, OPTION_HOME
 
 _LOGGER = logging.getLogger(__name__)
 
-# Stabil polling - WebSocket problemi çözülünce eklenecek
-UPDATE_INTERVAL = timedelta(seconds=15)  # 15 saniye optimal
+UPDATE_INTERVAL = timedelta(seconds=15)
+FORECAST_INTERVAL = timedelta(minutes=30)
+REPORTS_INTERVAL = timedelta(hours=1)
 
 PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.NUMBER]
 
@@ -27,56 +30,74 @@ PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR, Platform
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Entegrasyonu kur."""
     hass.data.setdefault(DOMAIN, {})
-    
-    session = async_get_clientsession(hass)
-    api = CosaAPI(session)
-    
-    # Login
-    email = entry.data.get("email")
-    password = entry.data.get("password")
-    
-    login_result = await api.login(email, password)
-    if not login_result.get("ok"):
-        _LOGGER.error("COSA login başarısız")
-        return False
-    
-    token = login_result.get("token")
-    endpoint_id = entry.data.get("endpoint_id")
-    
-    # Data fetch fonksiyonu
+
+    api = CosaAPI(
+        async_get_clientsession(hass),
+        entry.data.get(CONF_EMAIL),
+        entry.data.get(CONF_PASSWORD),
+    )
+    endpoint_id = entry.data.get(CONF_ENDPOINT_ID)
+
+    try:
+        await api.login()
+    except CosaAuthError as err:
+        raise ConfigEntryAuthFailed(str(err)) from err
+    except CosaAPIError as err:
+        raise ConfigEntryNotReady(str(err)) from err
+
+    # Forecast and reports change slowly; refresh them on their own, longer cadence.
+    cache: dict[str, Any] = {
+        "forecast": {},
+        "forecast_at": None,
+        "reports": {},
+        "reports_at": None,
+    }
+
+    def _is_due(key: str, interval: timedelta) -> bool:
+        last = cache[f"{key}_at"]
+        return last is None or dt_util.utcnow() - last >= interval
+
     async def async_update_data():
         """Veriyi API'den al."""
         try:
-            endpoint = await api.get_endpoint_detail(endpoint_id, token)
-            
-            forecast = {}
-            reports = {}
-            place_id = endpoint.get("place")
-            if place_id:
-                forecast = await api.get_forecast(place_id, token)
-            
-            # Rapor verilerini al
-            reports = await api.get_reports(endpoint_id, token)
-            
-            return {"endpoint": endpoint, "forecast": forecast, "reports": reports}
-            
+            endpoint = await api.get_endpoint_detail(endpoint_id)
+        except CosaAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
         except CosaAPIError as err:
             raise UpdateFailed(f"API hatası: {err}") from err
-    
-    # Coordinator oluştur - stabil polling
+
+        place_id = endpoint.get("place")
+        if place_id and _is_due("forecast", FORECAST_INTERVAL):
+            forecast = await api.get_forecast(place_id)
+            if forecast:
+                cache["forecast"] = forecast
+                cache["forecast_at"] = dt_util.utcnow()
+
+        if _is_due("reports", REPORTS_INTERVAL):
+            reports = await api.get_reports(endpoint_id)
+            if reports:
+                cache["reports"] = reports
+                cache["reports_at"] = dt_util.utcnow()
+
+        return {
+            "endpoint": endpoint,
+            "forecast": cache["forecast"],
+            "reports": cache["reports"],
+        }
+
     coordinator = DataUpdateCoordinator(
         hass,
         _LOGGER,
         name="COSA",
+        config_entry=entry,
         update_method=async_update_data,
         update_interval=UPDATE_INTERVAL,
     )
-    
+
     await coordinator.async_config_entry_first_refresh()
-    
+
     # Coordinator'a yardımcı metodlar ekle
     coordinator.api = api
-    coordinator.token = token
     coordinator.endpoint_id = endpoint_id
     
     def _get_current_calibration() -> float:
@@ -99,7 +120,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         duration: Optional[int] = None, rollback: Optional[dict[str, Any]] = None
     ) -> bool:
         """Mod değiştir."""
-        result = await api.set_mode(endpoint_id, mode, option, duration, rollback, token)
+        result = await api.set_mode(endpoint_id, mode, option, duration, rollback)
         if result:
             await coordinator.async_request_refresh()
         return result
@@ -114,7 +135,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else:
             rollback = {"mode": current_mode, "option": current_option}
         
-        result = await api.set_mode(endpoint_id, MODE_TURBO, duration=duration, rollback=rollback, token=token)
+        result = await api.set_mode(endpoint_id, MODE_TURBO, duration=duration, rollback=rollback)
         if result:
             coordinator.last_timer_duration = int(duration)
             coordinator.last_timer_mode = MODE_TURBO
@@ -132,7 +153,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         else:
             rollback = {"mode": current_mode, "option": current_option}
         
-        result = await api.set_mode(endpoint_id, MODE_VENTILATION, duration=duration, rollback=rollback, token=token)
+        result = await api.set_mode(endpoint_id, MODE_VENTILATION, duration=duration, rollback=rollback)
         if result:
             coordinator.last_timer_duration = int(duration)
             coordinator.last_timer_mode = MODE_VENTILATION
@@ -146,7 +167,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         rollback = endpoint.get("rollback", {})
         target_mode = rollback.get("mode", MODE_AUTO)
         target_option = rollback.get("option")
-        result = await api.set_mode(endpoint_id, target_mode, option=target_option, token=token)
+        result = await api.set_mode(endpoint_id, target_mode, option=target_option)
         if result:
             coordinator.last_timer_duration = None
             coordinator.last_timer_mode = None
@@ -160,7 +181,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                      home, away, sleep, custom)
         
         try:
-            result = await api.set_target_temperatures(endpoint_id, home, away, sleep, custom, token)
+            result = await api.set_target_temperatures(endpoint_id, home, away, sleep, custom)
             _LOGGER.info("API sonuç: %s", result)
             
             if result:
@@ -188,7 +209,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         result = await api.set_target_temperatures(
             endpoint_id,
             temps["home"], temps["away"], temps["sleep"], temps["custom"],
-            token
         )
         if result:
             await asyncio.sleep(1)
@@ -204,8 +224,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             endpoint_id, 
             calibration=float(calibration), 
             open_window_enable=enabled,
-            open_window_duration=int(duration),
-            token=token
+            open_window_duration=int(duration)
         )
         if result:
             await asyncio.sleep(1)
@@ -221,8 +240,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             endpoint_id, 
             calibration=float(calibration), 
             open_window_enable=enabled,
-            open_window_duration=int(duration),
-            token=token
+            open_window_duration=int(duration)
         )
         if result:
             await asyncio.sleep(1)
@@ -238,8 +256,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             endpoint_id, 
             calibration=round(float(value), 1), 
             open_window_enable=enabled,
-            open_window_duration=int(duration),
-            token=token
+            open_window_duration=int(duration)
         )
         if result:
             await asyncio.sleep(1)
@@ -263,8 +280,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         
         result = await api.set_combi_settings(
             endpoint_id,
-            combi_settings=combi_settings,
-            token=token
+            combi_settings=combi_settings
         )
         if result:
             await asyncio.sleep(1)
@@ -279,7 +295,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = {
         "api": api,
         "coordinator": coordinator,
-        "token": token,
     }
     
     

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.7] - 2026-11-28
+
+### Fixed
+- Oturum (token) süresi dolduğunda entegrasyon artık otomatik olarak yeniden giriş yapıp isteği tekrarlıyor; daha önce HA yeniden başlatılana kadar tüm istekler başarısız oluyordu.
+- Açılışta internet veya Cosa API erişilemezse entegrasyon kalıcı olarak hata vermek yerine `ConfigEntryNotReady` ile tekrar deniyor.
+- Şifre değiştiğinde veya giriş reddedildiğinde Home Assistant "yeniden kimlik doğrulama" (reauth) akışını başlatıyor; entegrasyonu silip yeniden eklemeye gerek yok.
+
+### Changed
+- Hava durumu tahmini 30 dakikada, rapor verisi saatte bir çekiliyor (önceden her 15 saniyede 3 istek atılıyordu). Termostat durumu 15 saniyede bir güncellenmeye devam ediyor.
+- Tüm API çağrıları tek bir istek yardımcısından geçiyor; zaman aşımı ve bağlantı hataları `CosaAPIError` olarak yükseltiliyor.
+- Minimum Home Assistant sürümü 2024.11.0.
+
+### Added
+- `tests/` altında pytest-homeassistant-custom-component tabanlı testler.
+
 ## [1.0.6] - 2026-10-11
 
 ### Added

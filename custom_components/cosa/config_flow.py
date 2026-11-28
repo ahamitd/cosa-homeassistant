@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -10,8 +11,9 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import CosaAPI
+from .api import CosaAPI, CosaAPIError, CosaAuthError
 from .const import DOMAIN, CONF_ENDPOINT_ID
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,8 +28,21 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Initialize flow."""
         self._email: str | None = None
         self._password: str | None = None
-        self._token: str | None = None
         self._endpoints: list[dict] = []
+
+    async def _async_login(self, email: str, password: str) -> tuple[CosaAPI | None, str | None]:
+        api = CosaAPI(async_get_clientsession(self.hass), email, password)
+        try:
+            await api.login()
+        except CosaAuthError:
+            return None, "invalid_auth"
+        except CosaAPIError as err:
+            _LOGGER.warning("COSA bağlantı hatası: %s", err)
+            return None, "cannot_connect"
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("COSA login sırasında beklenmeyen hata")
+            return None, "unknown"
+        return api, None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -39,44 +54,34 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             email = user_input[CONF_EMAIL]
             password = user_input[CONF_PASSWORD]
 
-            api = CosaAPI()
-            try:
-                # Login
-                login_result = await api.login(email, password)
-                
-                if not login_result.get("ok"):
-                    errors["base"] = "invalid_auth"
-                else:
-                    self._email = email
-                    self._password = password
-                    self._token = login_result.get("token")
-                    
-                    # Endpoint'leri al
+            api, error = await self._async_login(email, password)
+            if error:
+                errors["base"] = error
+            else:
+                self._email = email
+                self._password = password
+                try:
                     endpoints = await api.get_endpoints()
-                    if endpoints:
-                        self._endpoints = endpoints
-                        
-                        if len(endpoints) == 1:
-                            # Tek cihaz varsa direkt ekle
-                            endpoint = endpoints[0]
-                            return self.async_create_entry(
-                                title=endpoint.get("name", "COSA"),
-                                data={
-                                    CONF_EMAIL: email,
-                                    CONF_PASSWORD: password,
-                                    CONF_ENDPOINT_ID: endpoint.get("id"),
-                                },
-                            )
-                        else:
-                            # Birden fazla cihaz varsa seçtir
-                            return await self.async_step_select_endpoint()
-                    else:
-                        errors["base"] = "no_devices"
-            except Exception as ex:
-                _LOGGER.error("Login hatası: %s", ex)
-                errors["base"] = "cannot_connect"
-            finally:
-                await api.close()
+                except CosaAPIError as err:
+                    _LOGGER.warning("COSA cihaz listesi alınamadı: %s", err)
+                    endpoints = None
+                    errors["base"] = "cannot_connect"
+
+                if endpoints:
+                    self._endpoints = endpoints
+                    if len(endpoints) == 1:
+                        endpoint = endpoints[0]
+                        return self.async_create_entry(
+                            title=endpoint.get("name", "COSA"),
+                            data={
+                                CONF_EMAIL: email,
+                                CONF_PASSWORD: password,
+                                CONF_ENDPOINT_ID: endpoint.get("id"),
+                            },
+                        )
+                    return await self.async_step_select_endpoint()
+                if endpoints is not None:
+                    errors["base"] = "no_devices"
 
         return self.async_show_form(
             step_id="user",
@@ -95,14 +100,13 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Cihaz seçimi adımı."""
         if user_input is not None:
             endpoint_id = user_input[CONF_ENDPOINT_ID]
-            
-            # Seçilen endpoint'in ismini bul
+
             endpoint_name = "COSA"
             for ep in self._endpoints:
                 if ep.get("id") == endpoint_id:
                     endpoint_name = ep.get("name", "COSA")
                     break
-            
+
             return self.async_create_entry(
                 title=endpoint_name,
                 data={
@@ -112,7 +116,6 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 },
             )
 
-        # Endpoint seçeneklerini oluştur
         endpoint_options = {
             ep.get("id"): ep.get("name", f"Cihaz {i+1}")
             for i, ep in enumerate(self._endpoints)
@@ -125,4 +128,40 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_ENDPOINT_ID): vol.In(endpoint_options),
                 }
             ),
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> FlowResult:
+        """Şifre değiştiğinde veya oturum geçersiz olduğunda yeniden giriş iste."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Yeni şifreyi al ve doğrula."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            email = user_input.get(CONF_EMAIL, entry.data[CONF_EMAIL])
+            password = user_input[CONF_PASSWORD]
+            _, error = await self._async_login(email, password)
+            if error:
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={CONF_EMAIL: email, CONF_PASSWORD: password},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_EMAIL, default=entry.data.get(CONF_EMAIL, "")): str,
+                    vol.Required(CONF_PASSWORD): str,
+                }
+            ),
+            errors=errors,
         )
