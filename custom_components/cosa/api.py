@@ -23,6 +23,8 @@ from .const import (
     HEADER_USER_AGENT,
     HEADER_CONTENT_TYPE,
     HEADER_PROVIDER,
+    ERROR_INVALID_CREDENTIALS,
+    TOKEN_ERROR_CODES,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,6 +38,19 @@ class CosaAPIError(Exception):
 class CosaAuthError(CosaAPIError):
     """Kimlik doğrulama hatası."""
     pass
+
+
+def _error_code(data: dict[str, Any]) -> Optional[int]:
+    if data.get("ok") != 0:
+        return None
+    try:
+        return int(data.get("code"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_token_error(status: int, data: dict[str, Any]) -> bool:
+    return status in (401, 403) or _error_code(data) in TOKEN_ERROR_CODES
 
 
 class CosaAPI:
@@ -117,9 +132,12 @@ class CosaAPI:
             self._get_base_headers(),
         )
         token = data.get("authToken")
+        if _error_code(data) == ERROR_INVALID_CREDENTIALS:
+            self._token = None
+            raise CosaAuthError("E-posta veya şifre hatalı")
         if data.get("ok") == 0 or not token:
             self._token = None
-            raise CosaAuthError(f"Login başarısız: {data.get('code', 'unknown')}")
+            raise CosaAPIError(f"Login başarısız: {data.get('code', 'unknown')}")
         self._token = token
         return token
 
@@ -136,11 +154,11 @@ class CosaAPI:
             await self._relogin(None)
         used_token = self._token
         status, data = await self._raw_post(path, payload, self._get_auth_headers())
-        if status in (401, 403) or data.get("ok") == 0:
-            _LOGGER.debug("%s reddedildi (%s), yeniden login deneniyor", path, data.get("code"))
+        if _is_token_error(status, data):
+            _LOGGER.debug("%s token reddedildi (%s), yeniden login deneniyor", path, data.get("code"))
             await self._relogin(used_token)
             status, data = await self._raw_post(path, payload, self._get_auth_headers())
-            if status in (401, 403):
+            if _is_token_error(status, data):
                 raise CosaAuthError(f"Yetki reddedildi: {path}")
         return data
 

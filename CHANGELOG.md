@@ -11,11 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Oturum (token) süresi dolduğunda entegrasyon artık otomatik olarak yeniden giriş yapıp isteği tekrarlıyor; daha önce HA yeniden başlatılana kadar tüm istekler başarısız oluyordu.
 - Açılışta internet veya Cosa API erişilemezse entegrasyon kalıcı olarak hata vermek yerine `ConfigEntryNotReady` ile tekrar deniyor.
 - Şifre değiştiğinde veya giriş reddedildiğinde Home Assistant "yeniden kimlik doğrulama" (reauth) akışını başlatıyor; entegrasyonu silip yeniden eklemeye gerek yok.
+- Yeniden giriş yalnızca token hatalarında (kod 102/104 veya HTTP 401/403) yapılıyor; hatalı şifre (111) reauth başlatıyor, sunucu hataları ise sadece tekrar deneniyor.
+- Aynı cihaz iki kez eklenemiyor (unique_id = cihaz ID'si); mevcut kurulumlara otomatik ekleniyor.
+- API zaman aşımı 60 sn'den 5 sn'ye indirildi.
 
 ### Changed
 - Hava durumu tahmini 30 dakikada, rapor verisi saatte bir çekiliyor (önceden her 15 saniyede 3 istek atılıyordu). Termostat durumu 15 saniyede bir güncellenmeye devam ediyor.
 - Tüm API çağrıları tek bir istek yardımcısından geçiyor; zaman aşımı ve bağlantı hataları `CosaAPIError` olarak yükseltiliyor.
 - Minimum Home Assistant sürümü 2024.11.0.
+- iOS uygulamasının User-Agent'ı yerine entegrasyonun kendi User-Agent'ı gönderiliyor (API ikisini de aynı şekilde kabul ediyor).
 
 ### Added
 - `tests/` altında pytest-homeassistant-custom-component tabanlı testler.

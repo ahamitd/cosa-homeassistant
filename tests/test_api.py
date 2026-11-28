@@ -76,7 +76,7 @@ async def test_login_stores_token(api, session):
 
 
 async def test_login_rejected_raises_auth_error(api, session):
-    session.queue(ENDPOINT_LOGIN, (200, {"ok": 0, "code": 101}))
+    session.queue(ENDPOINT_LOGIN, (200, {"ok": 0, "code": 111}))
 
     with pytest.raises(CosaAuthError):
         await api.login()
@@ -101,7 +101,7 @@ async def test_expired_token_relogins_and_retries(api, session):
     session.queue(ENDPOINT_LOGIN, ok_login("old"), ok_login("new"))
     session.queue(
         ENDPOINT_GET_ENDPOINT,
-        (200, {"ok": 0, "code": "invalid_token"}),
+        (200, {"ok": 0, "code": 104}),
         (200, {"ok": 1, "endpoint": {"id": "ep1"}}),
     )
     await api.login()
@@ -125,8 +125,8 @@ async def test_http_401_relogins_and_retries(api, session):
 
 
 async def test_relogin_rejected_raises_auth_error(api, session):
-    session.queue(ENDPOINT_LOGIN, ok_login("old"), (200, {"ok": 0, "code": 101}))
-    session.queue(ENDPOINT_GET_ENDPOINT, (200, {"ok": 0, "code": "invalid_token"}))
+    session.queue(ENDPOINT_LOGIN, ok_login("old"), (200, {"ok": 0, "code": 111}))
+    session.queue(ENDPOINT_GET_ENDPOINT, (200, {"ok": 0, "code": 104}))
     await api.login()
 
     with pytest.raises(CosaAuthError):
@@ -142,18 +142,59 @@ async def test_still_401_after_relogin_raises_auth_error(api, session):
         await api.get_endpoint_detail("ep1")
 
 
-async def test_non_auth_error_after_relogin_raises_api_error(api, session):
+async def test_login_server_error_is_not_auth_error(api, session):
+    session.queue(ENDPOINT_LOGIN, (200, {"ok": 0, "code": 100}))
+
+    with pytest.raises(CosaAPIError) as exc_info:
+        await api.login()
+    assert not isinstance(exc_info.value, CosaAuthError)
+
+
+async def test_missing_token_code_relogins(api, session):
     session.queue(ENDPOINT_LOGIN, ok_login("old"), ok_login("new"))
     session.queue(
         ENDPOINT_GET_ENDPOINT,
-        (200, {"ok": 0, "code": "not_found"}),
-        (200, {"ok": 0, "code": "not_found"}),
+        (200, {"ok": 0, "code": 102}),
+        (200, {"ok": 1, "endpoint": {"id": "ep1"}}),
+    )
+    await api.login()
+
+    assert await api.get_endpoint_detail("ep1") == {"id": "ep1"}
+
+
+async def test_token_error_after_relogin_raises_auth_error(api, session):
+    session.queue(ENDPOINT_LOGIN, ok_login("old"), ok_login("new"))
+    session.queue(
+        ENDPOINT_GET_ENDPOINT,
+        (200, {"ok": 0, "code": 104}),
+        (200, {"ok": 0, "code": 104}),
+    )
+    await api.login()
+
+    with pytest.raises(CosaAuthError):
+        await api.get_endpoint_detail("ep1")
+
+
+async def test_non_token_error_does_not_relogin(api, session):
+    # Unknown device with a valid token returns body code 401 over HTTP 200.
+    session.queue(ENDPOINT_LOGIN, ok_login("t1"))
+    session.queue(
+        ENDPOINT_GET_ENDPOINT, (200, {"ok": 0, "code": 401, "error": {"code": 401}})
     )
     await api.login()
 
     with pytest.raises(CosaAPIError) as exc_info:
         await api.get_endpoint_detail("ep1")
     assert not isinstance(exc_info.value, CosaAuthError)
+    assert len(session.calls_to(ENDPOINT_LOGIN)) == 1
+
+
+async def test_sends_integration_user_agent(api, session):
+    session.queue(ENDPOINT_LOGIN, ok_login("t1"))
+
+    await api.login()
+
+    assert session.calls[0][2]["User-Agent"].startswith("HomeAssistant-Cosa")
 
 
 @pytest.mark.parametrize(
@@ -185,7 +226,7 @@ async def test_command_relogins_with_fresh_token(api, session):
     session.queue(ENDPOINT_LOGIN, ok_login("old"), ok_login("new"))
     session.queue(
         ENDPOINT_SET_TARGET_TEMPERATURES,
-        (200, {"ok": 0, "code": "invalid_token"}),
+        (200, {"ok": 0, "code": 104}),
         (200, {"ok": 1}),
     )
     await api.login()
