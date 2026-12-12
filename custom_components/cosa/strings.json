@@ -2,29 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "COSA Hesabı",
-        "description": "COSA hesap bilgilerinizi girin",
+        "title": "COSA Account",
+        "description": "Enter your COSA account credentials",
         "data": {
-          "email": "E-posta",
-          "password": "Şifre"
+          "email": "Email",
+          "password": "Password"
         }
       },
       "select_endpoint": {
-        "title": "Cihaz Seçimi",
-        "description": "Kontrol etmek istediğiniz cihazı seçin",
+        "title": "Select device",
+        "description": "Choose a COSA endpoint",
         "data": {
-          "endpoint_id": "Cihaz"
+          "endpoint_id": "Device"
         }
       }
     },
     "error": {
-      "cannot_connect": "Bağlantı kurulamadı",
-      "invalid_auth": "Geçersiz kullanıcı adı veya şifre",
-      "no_devices": "Hesabınızda cihaz bulunamadı",
-      "unknown": "Beklenmeyen hata"
+      "cannot_connect": "Cannot connect",
+      "invalid_auth": "Invalid credentials",
+      "no_devices": "No devices found",
+      "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "Cihaz zaten yapılandırılmış"
+      "already_configured": "Device already configured"
     }
   },
   "entity": {
@@ -99,6 +99,91 @@
       },
       "calibration": {
         "name": "Kalibrasyon"
+      },
+      "adaptive_status": {
+        "name": "Adaptive learning status",
+        "state": {
+          "disabled": "disabled",
+          "collecting": "collecting",
+          "validating": "validating",
+          "ready": "ready",
+          "degraded": "degraded",
+          "unavailable": "unavailable"
+        }
+      },
+      "adaptive_last_decision": {
+        "name": "Adaptive decision"
+      },
+      "adaptive_model_quality": {
+        "name": "Model quality",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "adaptive_valid_samples": {
+        "name": "Valid thermal samples"
+      },
+      "adaptive_learning_days": {
+        "name": "Learning days"
+      },
+      "adaptive_heat_loss": {
+        "name": "Effective heat loss"
+      },
+      "adaptive_response_delay": {
+        "name": "Thermal response delay"
+      },
+      "adaptive_heating_rate": {
+        "name": "Conditional heating rate"
+      },
+      "adaptive_cooling_rate": {
+        "name": "Conditional cooling rate"
+      },
+      "adaptive_time_to_target": {
+        "name": "ETA with continuous heat"
+      },
+      "adaptive_prediction_15m": {
+        "name": "Temperature forecast 15 min"
+      },
+      "adaptive_prediction_30m": {
+        "name": "Temperature forecast 30 min"
+      },
+      "adaptive_prediction_60m": {
+        "name": "Temperature forecast 60 min"
+      },
+      "adaptive_prediction_120m": {
+        "name": "Temperature forecast 120 min"
+      },
+      "adaptive_mae_30m": {
+        "name": "Prospective MAE 30 min"
+      },
+      "adaptive_mae_60m": {
+        "name": "Prospective MAE 60 min"
+      },
+      "adaptive_next_preheat": {
+        "name": "Suggested preheat start"
+      },
+      "adaptive_next_comfort": {
+        "name": "Next local comfort transition"
+      },
+      "adaptive_habit_suggestion": {
+        "name": "Habit suggestion count"
+      },
+      "adaptive_inertia": {
+        "name": "Observed post-off rise"
+      },
+      "adaptive_hysteresis_suggestion": {
+        "name": "Hysteresis recommendation"
+      },
+      "adaptive_forecast_age": {
+        "name": "Forecast receipt age"
+      },
+      "adaptive_today_heat_request": {
+        "name": "Observed heat request today"
+      },
+      "adaptive_cycles_today": {
+        "name": "Observed request cycles today"
       }
     },
     "binary_sensor": {
@@ -110,6 +195,9 @@
       },
       "open_window": {
         "name": "Açık Pencere"
+      },
+      "adaptive_control_ready": {
+        "name": "Adaptive control ready"
       }
     },
     "switch": {
@@ -142,6 +230,23 @@
       "open_window_duration": {
         "name": "Açık Pencere Süresi"
       }
+    },
+    "select": {
+      "adaptive_mode": {
+        "name": "Adaptive heating mode",
+        "state": {
+          "off": "Off",
+          "learning": "Learning only"
+        }
+      }
+    },
+    "button": {
+      "adaptive_recalculate": {
+        "name": "Recalculate locally"
+      },
+      "adaptive_reset_model": {
+        "name": "Delete local adaptive model"
+      }
     }
   },
   "services": {
@@ -164,6 +269,31 @@
     "set_combi_range": {
       "name": "Kombi Çalışma ve Durma Aralığını Ayarla",
       "description": "Kombinin çalışma ve durma sıcaklık tolerans aralıklarını ayarlar"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "COSA Adaptive Heating",
+        "description": "Read-only learning and suggestions. Active control requires physical validation. Local plans do not change the Cosa weekly program. Profiles: home/sleep/away/custom.",
+        "data": {
+          "adaptive_mode": "Adaptive heating mode",
+          "adaptive_retention": "Local data retention (days)",
+          "adaptive_preheat": "Preheat suggestions",
+          "adaptive_habits": "Analyze confirmed HA profile preferences",
+          "adaptive_history": "Inspect Recorder coverage (diagnostic only)",
+          "adaptive_max_preheat": "Maximum preview preheat (minutes)",
+          "adaptive_plan": "Approved local plan: weekday (0=Monday) HH:MM profile, one per line",
+          "adaptive_allow_reset": "Arm local model reset button (one use)",
+          "adaptive_hysteresis": "Hysteresis suggestions (no device writes)",
+          "adaptive_early_stop": "Early stop / MPC preview (no device writes)",
+          "adaptive_strategy": "Preview strategy",
+          "adaptive_comfort_tolerance": "Preview comfort tolerance (°C)"
+        }
+      }
+    },
+    "error": {
+      "invalid_plan": "Use unique weekday HH:MM profile transitions."
     }
   }
 }

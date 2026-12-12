@@ -99,6 +99,91 @@
       },
       "calibration": {
         "name": "Kalibrasyon"
+      },
+      "adaptive_status": {
+        "name": "Adaptif öğrenme durumu",
+        "state": {
+          "disabled": "Kapalı",
+          "collecting": "Veri toplanıyor",
+          "validating": "Doğrulanıyor",
+          "ready": "Hazır",
+          "degraded": "Güven azaldı",
+          "unavailable": "Kullanılamıyor"
+        }
+      },
+      "adaptive_last_decision": {
+        "name": "Adaptif karar"
+      },
+      "adaptive_model_quality": {
+        "name": "Model kalitesi",
+        "state": {
+          "low": "Düşük",
+          "medium": "Orta",
+          "high": "Yüksek"
+        }
+      },
+      "adaptive_valid_samples": {
+        "name": "Geçerli termal örnekler"
+      },
+      "adaptive_learning_days": {
+        "name": "Öğrenme günleri"
+      },
+      "adaptive_heat_loss": {
+        "name": "Etkin ısı kaybı"
+      },
+      "adaptive_response_delay": {
+        "name": "Termal tepki gecikmesi"
+      },
+      "adaptive_heating_rate": {
+        "name": "Koşullu ısınma hızı"
+      },
+      "adaptive_cooling_rate": {
+        "name": "Koşullu soğuma hızı"
+      },
+      "adaptive_time_to_target": {
+        "name": "Sürekli ısıtmada hedefe kalan süre"
+      },
+      "adaptive_prediction_15m": {
+        "name": "15 dakika sıcaklık tahmini"
+      },
+      "adaptive_prediction_30m": {
+        "name": "30 dakika sıcaklık tahmini"
+      },
+      "adaptive_prediction_60m": {
+        "name": "60 dakika sıcaklık tahmini"
+      },
+      "adaptive_prediction_120m": {
+        "name": "120 dakika sıcaklık tahmini"
+      },
+      "adaptive_mae_30m": {
+        "name": "30 dakika ileri MAE"
+      },
+      "adaptive_mae_60m": {
+        "name": "60 dakika ileri MAE"
+      },
+      "adaptive_next_preheat": {
+        "name": "Önerilen ön ısıtma başlangıcı"
+      },
+      "adaptive_next_comfort": {
+        "name": "Sonraki yerel konfor geçişi"
+      },
+      "adaptive_habit_suggestion": {
+        "name": "Alışkanlık öneri sayısı"
+      },
+      "adaptive_inertia": {
+        "name": "Kapanış sonrası gözlenen artış"
+      },
+      "adaptive_hysteresis_suggestion": {
+        "name": "Histerezis önerisi"
+      },
+      "adaptive_forecast_age": {
+        "name": "Tahmin alınmasından geçen süre"
+      },
+      "adaptive_today_heat_request": {
+        "name": "Bugün gözlenen ısıtma talebi"
+      },
+      "adaptive_cycles_today": {
+        "name": "Bugün gözlenen talep döngüleri"
       }
     },
     "binary_sensor": {
@@ -110,6 +195,9 @@
       },
       "open_window": {
         "name": "Açık Pencere"
+      },
+      "adaptive_control_ready": {
+        "name": "Adaptif kontrol hazır"
       }
     },
     "switch": {
@@ -142,6 +230,23 @@
       "open_window_duration": {
         "name": "Açık Pencere Süresi"
       }
+    },
+    "select": {
+      "adaptive_mode": {
+        "name": "Adaptif ısıtma modu",
+        "state": {
+          "off": "Kapalı",
+          "learning": "Yalnız öğrenme"
+        }
+      }
+    },
+    "button": {
+      "adaptive_recalculate": {
+        "name": "Yerel analizi yenile"
+      },
+      "adaptive_reset_model": {
+        "name": "Yerel adaptif modeli sil"
+      }
     }
   },
   "services": {
@@ -164,6 +269,31 @@
     "set_combi_range": {
       "name": "Kombi Çalışma ve Durma Aralığını Ayarla",
       "description": "Kombinin çalışma ve durma sıcaklık tolerans aralıklarını ayarlar"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "COSA Adaptif Isıtma",
+        "description": "Yalnız öğrenme ve öneriler. Aktif kontrol için fiziksel doğrulama gerekir. Yerel plan Cosa haftalık programını değiştirmez. Profiller: home/sleep/away/custom.",
+        "data": {
+          "adaptive_mode": "Adaptif ısıtma modu",
+          "adaptive_retention": "Yerel veri saklama (gün)",
+          "adaptive_preheat": "Ön ısıtma önerileri",
+          "adaptive_habits": "Doğrulanmış HA profil tercihlerini incele",
+          "adaptive_history": "Recorder kapsamını incele (yalnız tanılama)",
+          "adaptive_max_preheat": "Azami ön ısıtma önizlemesi (dakika)",
+          "adaptive_plan": "Onaylı yerel plan: gün (0=Pazartesi) SS:DD profil, her satıra bir geçiş",
+          "adaptive_allow_reset": "Yerel model silme düğmesine bir kullanımlık izin ver",
+          "adaptive_hysteresis": "Histerezis önerileri (cihaza yazmaz)",
+          "adaptive_early_stop": "Erken kapatma / MPC önizlemesi (cihaza yazmaz)",
+          "adaptive_strategy": "Önizleme stratejisi",
+          "adaptive_comfort_tolerance": "Önizleme konfor toleransı (°C)"
+        }
+      }
+    },
+    "error": {
+      "invalid_plan": "Benzersiz gün SS:DD profil geçişleri girin."
     }
   }
 }

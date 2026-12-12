@@ -179,7 +179,6 @@ class CosaAPI:
         if rollback:
             payload["rollback"] = rollback
         
-        _LOGGER.debug("set_mode payload: %s", payload)
         
         try:
             async with session.post(
@@ -187,7 +186,6 @@ class CosaAPI:
                 timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
             ) as response:
                 data = await response.json()
-                _LOGGER.debug("set_mode response: %s", data)
                 return data.get("ok") == 1
                 
         except aiohttp.ClientError as err:
@@ -208,7 +206,6 @@ class CosaAPI:
             }
         }
         
-        _LOGGER.debug("set_target_temperatures payload: %s", payload)
         
         try:
             async with session.post(
@@ -216,7 +213,6 @@ class CosaAPI:
                 timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
             ) as response:
                 data = await response.json()
-                _LOGGER.info("set_target_temperatures response: %s", data)
                 return data.get("ok") == 1
                 
         except asyncio.TimeoutError:
@@ -252,7 +248,6 @@ class CosaAPI:
         if child_lock is not None:
             payload["childLock"] = child_lock
         
-        _LOGGER.info("⚙️ Kombi ayarları API isteği: %s", payload)
         
         try:
             async with session.post(
@@ -260,7 +255,6 @@ class CosaAPI:
                 timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
             ) as response:
                 data = await response.json()
-                _LOGGER.info("✅ Kombi ayarları API yanıtı: %s", data)
                 return data.get("ok") == 1
                 
         except asyncio.TimeoutError:
@@ -290,7 +284,6 @@ class CosaAPI:
         if open_window_duration is not None:
             payload["openWindowDuration"] = int(open_window_duration)
         
-        _LOGGER.info("⚙️ Cihaz ayarları API isteği: %s", payload)
         
         try:
             async with session.post(
@@ -298,7 +291,6 @@ class CosaAPI:
                 timeout=aiohttp.ClientTimeout(total=API_TIMEOUT),
             ) as response:
                 data = await response.json()
-                _LOGGER.info("✅ Cihaz ayarları API yanıtı: %s", data)
                 return data.get("ok") == 1
                 
         except asyncio.TimeoutError:

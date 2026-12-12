@@ -9,6 +9,8 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import callback
+from homeassistant.helpers import selector
 from homeassistant.data_entry_flow import FlowResult
 
 from .api import CosaAPI
@@ -21,6 +23,11 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """COSA config flow."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return CosaOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         """Initialize flow."""
@@ -126,3 +133,36 @@ class CosaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 }
             ),
         )
+
+
+class CosaOptionsFlow(config_entries.OptionsFlow):
+    """Backward-compatible opt-in; no migration or credential changes."""
+
+    def __init__(self, entry):
+        self._entry = entry
+
+    async def async_step_init(self, user_input=None):
+        from .adaptive.schedule import parse_plan
+        errors = {}
+        if user_input is not None:
+            try:
+                parse_plan(user_input.get('adaptive_plan', ''))
+            except ValueError:
+                errors['base'] = 'invalid_plan'
+            if not errors:
+                return self.async_create_entry(title='', data={**self._entry.options, **user_input})
+        values = user_input if user_input is not None else self._entry.options
+        return self.async_show_form(step_id='init', errors=errors, data_schema=vol.Schema({
+            vol.Required('adaptive_mode', default=values.get('adaptive_mode', 'off')): vol.In(['off', 'learning']),
+            vol.Required('adaptive_retention', default=values.get('adaptive_retention', 90)): vol.In([30, 60, 90]),
+            vol.Required('adaptive_preheat', default=values.get('adaptive_preheat', False)): bool,
+            vol.Required('adaptive_habits', default=values.get('adaptive_habits', False)): bool,
+            vol.Required('adaptive_hysteresis', default=values.get('adaptive_hysteresis', False)): bool,
+            vol.Required('adaptive_early_stop', default=values.get('adaptive_early_stop', False)): bool,
+            vol.Required('adaptive_strategy', default=values.get('adaptive_strategy', 'balanced')): vol.In(['comfort', 'balanced', 'eco']),
+            vol.Required('adaptive_comfort_tolerance', default=values.get('adaptive_comfort_tolerance', .2)): vol.All(vol.Coerce(float), vol.Range(min=.1, max=.4)),
+            vol.Required('adaptive_history', default=values.get('adaptive_history', False)): bool,
+            vol.Required('adaptive_max_preheat', default=values.get('adaptive_max_preheat', 180)): vol.All(vol.Coerce(int), vol.Range(min=5, max=180)),
+            vol.Optional('adaptive_plan', default=values.get('adaptive_plan', '')): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            vol.Required('adaptive_allow_reset', default=False): bool,
+        }))

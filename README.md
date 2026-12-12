@@ -256,3 +256,38 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 * **Katkıda Bulunan:** [@bselcuk](https://github.com/bselcuk)
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
+
+## Adaptive heating — shadow development
+
+Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
+conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
+hysteresis recommendations and MPC previews. It sends **zero automatic Cosa writes**.
+Active control requires firmware/rollback verification and is unavailable here.
+
+In the COSA integration options select `learning`, then enable only the desired
+suggestions. No new sensor, weather provider, API key or learning server is needed.
+An example local plan (0=Monday) is:
+
+```text
+0 07:00 home
+0 23:00 sleep
+1 07:00 home
+1 23:00 sleep
+```
+
+Times use HA's configured timezone. Profiles are `home`, `sleep`, `away`, `custom`.
+Saving this plan approves a local preview; it does not write Cosa's weekly program.
+Forecasts assume the current heating request continues; ETA assumes continuous heat.
+Unknown data produces unknown results. Heat-request hours are not gas/kWh savings.
+
+Türkçe: Adaptif ısıtma varsayılan kapalıdır. Entegrasyon seçeneklerinden `learning`
+ile yalnız öğrenme açılır; ön ısıtma, histerezis ve erken kapatma çıktıları öneridir.
+Cihaz üzerinde doğrulanmış güvenli geçici hedef ve geri dönüş mekanizması olmadan
+aktif kontrol açılmaz. Yerel plan Cosa haftalık programını değiştirmez. Modeli silmek
+isterseniz seçeneklerden tek kullanımlık silme iznini açıp model silme düğmesine basın.
+Mevcut sensörler, preset'ler, servisler ve açık pencere koruması korunur.
+
+See [implementation status and device validation](docs/ADAPTIVE_HEATING_STATUS.md)
+and [the full development specification](docs/ADAPTIVE_HEATING.md). Existing Recorder
+states and report summaries are not silently accepted as trusted thermal training.
+No beta/stable release is published by this change.

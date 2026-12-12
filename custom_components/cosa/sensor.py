@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -63,6 +62,7 @@ async def async_setup_entry(
         CosaNetworkQualitySensor(coordinator, config_entry),
     ]
     
+    entities.extend(adaptive_sensors(coordinator, config_entry))
     async_add_entities(entities)
 
 
@@ -562,3 +562,63 @@ class CosaNetworkQualitySensor(CosaReportBaseSensor):
             "quality_level": self._stats.get("networkQuality"),
             "offline_seconds": self._stats.get("offlineFor", 0),
         }
+
+
+from .adaptive.entity import AdaptiveEntity
+
+# Conditional forecasts do not receive measurement state_class or long-term statistics.
+ADAPTIVE_SENSORS = {
+    'adaptive_forecast_age': ('min', SensorDeviceClass.DURATION),
+    'adaptive_today_heat_request': ('h', SensorDeviceClass.DURATION),
+    'adaptive_cycles_today': (None, None),
+    'adaptive_status': (None, None),
+    'adaptive_last_decision': (None, None),
+    'adaptive_model_quality': (None, None),
+    'adaptive_valid_samples': (None, None),
+    'adaptive_learning_days': ('d', SensorDeviceClass.DURATION),
+    'adaptive_heat_loss': ('1/h', None),
+    'adaptive_response_delay': ('min', SensorDeviceClass.DURATION),
+    'adaptive_heating_rate': ('°C/h', None),
+    'adaptive_cooling_rate': ('°C/h', None),
+    'adaptive_time_to_target': ('min', SensorDeviceClass.DURATION),
+    'adaptive_prediction_15m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_30m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_60m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_120m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_mae_30m': ('°C', None),
+    'adaptive_mae_60m': ('°C', None),
+    'adaptive_next_preheat': (None, SensorDeviceClass.TIMESTAMP),
+    'adaptive_next_comfort': (None, SensorDeviceClass.TIMESTAMP),
+    'adaptive_habit_suggestion': (None, None),
+    'adaptive_inertia': ('°C', None),
+    'adaptive_hysteresis_suggestion': (None, None),
+}
+
+
+def adaptive_sensors(coordinator, entry):
+    return [CosaAdaptiveSensor(coordinator, entry, key) for key in ADAPTIVE_SENSORS]
+
+
+class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
+    def __init__(self, coordinator, entry, key):
+        super().__init__(coordinator, entry, key)
+        self._attr_native_unit_of_measurement, self._attr_device_class = ADAPTIVE_SENSORS[key]
+        if key not in ('adaptive_status', 'adaptive_time_to_target', 'adaptive_next_preheat'):
+            self._attr_entity_registry_enabled_default = False
+        if key == 'adaptive_status':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['disabled', 'collecting', 'validating', 'ready', 'degraded', 'unavailable']
+        elif key == 'adaptive_model_quality':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['low', 'medium', 'high']
+
+    @property
+    def native_value(self):
+        return self.engine.metrics.get(self._key)
+
+    @property
+    def extra_state_attributes(self):
+        if self._key == 'adaptive_last_decision':
+            return {'control_allowed': False, 'scenario': 'current_request_continues',
+                    'eta_scenario': 'continuous_heat', 'forecast_schema': 'unverified'}
+        return None

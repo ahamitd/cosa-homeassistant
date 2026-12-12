@@ -1,0 +1,324 @@
+"""Entry-local shadow engine. No credentials, API calls, or control callbacks."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict, replace
+from datetime import datetime, timezone
+import logging
+from statistics import mean
+import time
+from zoneinfo import ZoneInfo
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+from .collector import Collector
+from .command_gateway import CommandGateway
+from .forecast import Forecast, number
+from .habits import suggestions
+from .history import bootstrap
+from .normalize import normalize
+from .optimizer import preheat, mpc_preview
+from .recommendations import hysteresis_suggestion
+from .predictor import simulate
+from .safety import capabilities, control_blockers
+from .schedule import next_transition, parse_plan
+from .storage import AdaptiveStorage, MAX_WINDOWS
+from .thermal_model import advance, train
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class AdaptiveEngine:
+    def __init__(self, hass, entry, coordinator):
+        self.hass, self.entry, self.coordinator = hass, entry, coordinator
+        self.mode = entry.options.get('adaptive_mode', 'off')
+        if self.mode not in ('off', 'learning'):
+            self.mode = 'off'
+        self.retention = entry.options.get('adaptive_retention', 90)
+        if self.retention not in (30, 60, 90):
+            self.retention = 90
+        self.storage = AdaptiveStorage(hass, entry)
+        self.collector = Collector()
+        self.gateway = CommandGateway()
+        self.windows, self.events, self.predictions = [], [], []
+        self.outcomes = {30: [], 60: []}
+        self.model = self.sample = self.forecast = None
+        self.metrics = {'adaptive_status': 'disabled', 'adaptive_last_decision': 'disabled'}
+        self.plan = {}
+        self.recommendation = {}
+        self.preview = None
+        self.history = {'reason': 'disabled', 'rows': 0}
+        self._remove_listener = self._remove_stop = None
+        self._task = self._bootstrap_task = None
+        self._closed = False
+        self._last_fit = 0
+        self._last_prediction = 0
+        self._forecast_rows = None
+        self._pending_preference = None
+        self.manual_sequence = 0
+        self._q = 0.0
+        self._segment = 0
+        self._persisted_key = None
+        self._cached_payload = {"schema": 1, "windows": [], "events": [], "predictions": []}
+
+    async def start(self):
+        if self.mode == 'off':
+            return
+        self.windows, self.events, self.predictions = await self.storage.load(time.time(), self.retention)
+        if self.windows and len(self.windows[-1].regime) == 6:
+            self._segment = self.windows[-1].regime[-1]
+        self.metrics['adaptive_status'] = 'collecting'
+        self._remove_listener = self.coordinator.async_add_listener(self.updated)
+        self._remove_stop = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._stop_event)
+        self.updated()
+        if self.entry.options.get('adaptive_history', False):
+            self._bootstrap_task = self.hass.async_create_task(self._bootstrap())
+
+    async def _bootstrap(self):
+        self.history = await bootstrap(self.hass, self.entry)
+
+    async def _stop_event(self, event):
+        await self.stop()
+
+    def updated(self):
+        if self._closed or self.mode == 'off':
+            return
+        if not self.coordinator.last_update_success:
+            self.metrics['adaptive_status'] = 'unavailable'
+            self.metrics['adaptive_last_decision'] = 'data_unavailable'
+            self.plan = {}
+            self.collector.reset()
+            for prediction in self.predictions:
+                prediction['scenario_valid'] = False
+            return
+        # Consume every successful poll, even while a bounded fit runs in executor.
+        now = time.time()
+        data = self.coordinator.data or {}
+        raw_forecast = data.get('forecast') or {}
+        rows = raw_forecast.get('hourly') if isinstance(raw_forecast, dict) else None
+        if self.forecast is None or rows != self._forecast_rows:
+            self.forecast = Forecast(raw_forecast, now)
+            # Keep an independent snapshot to detect in-place mutations.
+            self._forecast_rows = [dict(row) if isinstance(row, dict) else row for row in rows[:192]] if isinstance(rows, list) else None
+        previous = self.sample
+        sample = normalize(data, now, self.forecast)
+        if previous and sample.regime != previous.regime[:5]:
+            self._segment = now
+        sample = replace(sample, regime=sample.regime + (self._segment,))
+        self.sample = sample
+        if previous and sample.regime != previous.regime:
+            self.model = None
+            self.outcomes = {30: [], 60: []}
+            self.predictions = []
+            self.plan = {}
+            self._last_fit = 0
+            self.gateway.invalidate()
+        if previous and (sample.profile, sample.mode, sample.target) != (previous.profile, previous.mode, previous.target):
+            self.gateway.invalidate()
+            self.plan = {}
+            self.events.append({'timestamp': now, 'profile': sample.profile,
+                                'source': 'external_unknown', 'confirmed': False})
+        if self._pending_preference:
+            pref = self._pending_preference
+            if now - pref['timestamp'] > 90:
+                self._pending_preference = None
+            elif sample.mode == 'manual' and sample.profile == pref['profile'] and sample.connected is True:
+                if self.entry.options.get('adaptive_habits', False):
+                    self.events.append({**pref, 'source': 'user_ha', 'confirmed': True})
+                self._pending_preference = None
+        for prediction in self.predictions:
+            if prediction.get('evaluated'):
+                continue
+            if not sample.usable or (previous and (previous.heat != sample.heat or now - previous.timestamp > 45)):
+                prediction['scenario_valid'] = False
+            difference = now - prediction['due']
+            if difference > 45:
+                prediction['evaluated'] = True
+            elif difference >= 0 and sample.usable and prediction['scenario_valid']:
+                horizon = prediction['horizon']
+                self.outcomes[horizon].append((abs(sample.indoor - prediction['value']),
+                                               abs(sample.indoor - prediction['baseline'])))
+                self.outcomes[horizon] = self.outcomes[horizon][-200:]
+                prediction['evaluated'] = True
+        self.windows.extend(self.collector.push(sample))
+        cutoff = now - self.retention * 86400
+        self.windows = [row for row in self.windows[-MAX_WINDOWS:] if row.timestamp >= cutoff]
+        self.events = [event for event in self.events[-1000:] if event['timestamp'] >= cutoff]
+        self.predictions = self.predictions[-512:]
+        if self.model and previous and 0 < now - previous.timestamp <= 45 and sample.heat is not None:
+            _, self._q = advance(self.model, sample.indoor if sample.indoor is not None else 20, sample.outdoor if sample.outdoor is not None else 0,
+                                  sample.heat, (now - previous.timestamp)/3600, self._q)
+        self._publish(now)
+        if self._task is None or self._task.done():
+            self._task = self.hass.async_create_task(self._analyze())
+
+    async def _analyze(self):
+        try:
+            now = time.time()
+            if self.windows and now - self._last_fit >= 3600:
+                self._last_fit = now
+                generation = self.gateway.generation
+                model = await self.hass.async_add_executor_job(train, list(self.windows))
+                if not self._closed and generation == self.gateway.generation:
+                    self.model = model
+            if not self._closed:
+                self._publish(time.time())
+                key = (self.windows[-1].timestamp if self.windows else None,
+                       len(self.events), self.events[-1]['timestamp'] if self.events else None)
+                if key != self._persisted_key:
+                    self._cached_payload = await self.hass.async_add_executor_job(
+                        self.storage.payload, list(self.windows), list(self.events), [])
+                    if not self._closed:
+                        self._persisted_key = key
+                        self.storage.schedule(lambda: self._cached_payload)
+                # Notify entities through their own engine listener mechanism is unnecessary:
+                # next coordinator poll publishes updated model metrics (<=15 seconds).
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.metrics['adaptive_status'] = 'degraded'
+            self.metrics['adaptive_last_decision'] = 'analysis_failed'
+            _LOGGER.warning('COSA adaptive analysis failed; observer remains read-only')
+
+    def _publish(self, now):
+        sample, model = self.sample, self.model
+        self.metrics = {'adaptive_status': 'collecting',
+                        'adaptive_valid_samples': len(self.windows),
+                        'adaptive_learning_days': len({int(row.timestamp // 86400) for row in self.windows}),
+                        'adaptive_last_decision': 'model_not_ready',
+                        'adaptive_model_quality': 'low'}
+        self.plan = {}
+        if self.forecast:
+            self.metrics['adaptive_forecast_age'] = max(0., (now - self.forecast.received) / 60)
+        local = datetime.fromtimestamp(now, ZoneInfo(self.hass.config.time_zone))
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        today = [row for row in self.windows[-600:] if row.timestamp > midnight]
+        self.metrics['adaptive_today_heat_request'] = sum(row.heat * row.coverage / 12 for row in today)
+        self.metrics['adaptive_cycles_today'] = sum(a.heat < .2 and b.heat > .8 and b.timestamp - a.timestamp == 300
+                                                   for a, b in zip(today, today[1:]))
+        if sample is None or not sample.usable:
+            self.metrics['adaptive_status'] = 'unavailable'
+            self.metrics['adaptive_last_decision'] = 'data_unavailable'
+            return
+        if self.storage.reason:
+            self.metrics['adaptive_last_decision'] = self.storage.reason
+        if model is None:
+            return
+        prospective = all(len(self.outcomes[h]) >= 20 and mean(e for e, _ in self.outcomes[h]) <= limit
+                          and mean(e for e, _ in self.outcomes[h]) < mean(b for _, b in self.outcomes[h])
+                          for h, limit in ((30, .2), (60, .3)))
+        extrapolating = not model.outdoor_min <= sample.outdoor <= model.outdoor_max
+        ready = model.ready and prospective and not extrapolating
+        self.metrics.update({'adaptive_status': 'ready' if ready else 'validating',
+                             'adaptive_model_quality': 'medium' if ready else 'low',
+                             'adaptive_heat_loss': model.a,
+                             'adaptive_response_delay': model.tau * 60,
+                             'adaptive_heating_rate': model.a * (sample.outdoor - sample.indoor) + model.b + model.c,
+                             'adaptive_cooling_rate': model.a * (sample.outdoor - sample.indoor) + model.c,
+                             'adaptive_mae_30m': mean(e for e, _ in self.outcomes[30]) if self.outcomes[30] else None,
+                             'adaptive_mae_60m': mean(e for e, _ in self.outcomes[60]) if self.outcomes[60] else None})
+        if extrapolating or (all(len(self.outcomes[h]) >= 20 for h in (30, 60)) and not prospective):
+            self.metrics['adaptive_status'] = 'degraded'
+        values, _ = simulate(model, self.forecast, now, sample.indoor, float(sample.heat), 120, q=self._q)
+        for horizon in (15, 30, 60, 120):
+            self.metrics[f'adaptive_prediction_{horizon}m'] = values.get(horizon)
+        _, eta = simulate(model, self.forecast, now, sample.indoor, 1.0, 360, sample.target, self._q)
+        self.metrics['adaptive_time_to_target'] = eta
+        if self.entry.options.get('adaptive_hysteresis', False):
+            self.recommendation = hysteresis_suggestion(sample, self.windows[-2016:], self.events, ready)
+            self.metrics['adaptive_inertia'] = self.recommendation.get('observed_inertia')
+            self.metrics['adaptive_hysteresis_suggestion'] = self.recommendation['reason']
+        if now - self._last_prediction >= 300:
+            if self.entry.options.get('adaptive_early_stop', False) and sample.target is not None:
+                self.preview = mpc_preview(model, self.forecast, now, sample.indoor, sample.target,
+                                           self.entry.options.get('adaptive_comfort_tolerance', .2),
+                                           self.entry.options.get('adaptive_strategy', 'balanced'))
+            self._last_prediction = now
+            for horizon in (30, 60):
+                if horizon in values:
+                    self.predictions.append({'due': now + horizon * 60, 'value': values[horizon],
+                                             'baseline': sample.indoor, 'horizon': horizon,
+                                             'scenario_valid': True, 'evaluated': False})
+        self.metrics['adaptive_last_decision'] = 'active_control_unavailable' if ready else 'model_not_ready'
+        if self.entry.options.get('adaptive_preheat', False):
+            plan = parse_plan(self.entry.options.get('adaptive_plan', ''))
+            transition = next_transition(plan, now, self.hass.config.time_zone)
+            if transition:
+                comfort, profile = transition
+                target = number(self.coordinator.data.get('endpoint', {}).get(profile + 'Temperature'), 5, 32)
+                if target is not None:
+                    self.plan = preheat(model, self.forecast, now, sample.indoor, sample.target,
+                                        comfort, target, self.entry.options.get('adaptive_max_preheat', 180))
+                    self.metrics['adaptive_next_comfort'] = datetime.fromtimestamp(comfort, timezone.utc)
+                    if 'start' in self.plan:
+                        self.metrics['adaptive_next_preheat'] = datetime.fromtimestamp(self.plan['start'], timezone.utc)
+                    self.metrics['adaptive_last_decision'] = self.plan['reason']
+        self.metrics['adaptive_habit_suggestion'] = len(suggestions(self.events, self.hass.config.time_zone, now)) if self.entry.options.get('adaptive_habits') else None
+
+    def manual_requested(self):
+        self.manual_sequence += 1
+        self.gateway.invalidate()
+        self._pending_preference = None
+        self.plan = {}
+
+    def manual_confirmable(self, profile):
+        if self.mode != 'off' and profile in ('home', 'sleep', 'away', 'custom'):
+            self._pending_preference = {'timestamp': time.time(), 'profile': profile}
+
+    async def _payload(self):
+        return await self.hass.async_add_executor_job(self.storage.payload, list(self.windows), list(self.events), [])
+
+    async def recalculate(self):
+        """Analyze existing measurements; a button press is not a new observation."""
+        if self.mode == 'off' or self._closed:
+            return
+        if self._task and not self._task.done():
+            await self._task
+        self._last_fit = 0
+        self._task = self.hass.async_create_task(self._analyze())
+        await self._task
+
+    async def reset(self):
+        self.manual_requested()
+        if self._task and not self._task.done():
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        self.windows, self.events, self.predictions = [], [], []
+        self.outcomes = {30: [], 60: []}
+        self.model = None
+        self.collector.reset()
+        self._last_fit = 0
+        self.storage.reason = None
+        if self.mode != 'off':
+            await self.storage.save(await self._payload())
+            self.updated()
+        else:
+            await self.storage.store.async_remove()
+
+    async def stop(self):
+        if self._closed:
+            return
+        self._closed = True
+        for remove in (self._remove_listener, self._remove_stop):
+            if remove:
+                remove()
+        tasks = [task for task in (self._task, self._bootstrap_task) if task and not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if self.mode != 'off':
+            try:
+                await self.storage.save(await self._payload())
+            except Exception:
+                _LOGGER.warning('COSA adaptive storage could not be saved')
+
+    def diagnostics(self):
+        return {'mode': self.mode, 'metrics': {k: v.isoformat() if isinstance(v, datetime) else v for k, v in self.metrics.items()},
+                'capabilities': capabilities(), 'blockers': control_blockers(self.sample),
+                'history': self.history, 'model': asdict(self.model) if self.model else None,
+                'prospective_counts': {str(h): len(rows) for h, rows in self.outcomes.items()},
+                'automatic_api_writes': 0, 'recommendation': self.recommendation,
+                'mpc_preview': self.preview, 'plan': self.plan,
+                'habit_suggestions': suggestions(self.events, self.hass.config.time_zone, time.time())
+                if self.entry.options.get('adaptive_habits') else []}

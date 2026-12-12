@@ -1,0 +1,3 @@
+# aiodns 3.5 references the pycares 4 typed query API removed in pycares 5.
+# Test environment constraint only; no integration runtime dependency is added.
+pycares<5

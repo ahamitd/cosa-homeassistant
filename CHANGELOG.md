@@ -1,3 +1,13 @@
+## Unreleased — adaptive shadow development
+
+- Added opt-in local thermal learning, hourly Cosa forecast simulation, conditional ETA and local comfort-plan suggestions.
+- Added read-only hysteresis recommendations, MPC preview, confirmed HA profile habit analysis, TR/EN options/entities and bounded per-device storage.
+- Automatic control remains unavailable pending physical capability/rollback validation; no stable release is created.
+- Preserved legacy IDs, presets, service payloads and HA 2024.1 minimum; fixed zero hysteresis preservation and climate feature compatibility.
+- Added synthetic API, model, safety, storage and lifecycle tests, two-version CI and checked release packaging.
+
+Türkçe: Varsayılan kapalı öğrenme ve öneri motoru eklendi. Cihaz doğrulaması bekleyen aktif kontrol kapalıdır; kararlı yayın yapılmadı.
+
 # Changelog
 
 All notable changes to this project will be documented in this file.

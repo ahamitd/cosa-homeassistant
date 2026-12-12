@@ -84,8 +84,8 @@ class CosaClimate(CoordinatorEntity, ClimateEntity):
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
-        | ClimateEntityFeature.TURN_ON
-        | ClimateEntityFeature.TURN_OFF
+        | getattr(ClimateEntityFeature, "TURN_ON", 0)
+        | getattr(ClimateEntityFeature, "TURN_OFF", 0)
     )
     _attr_min_temp = MIN_TEMP
     _attr_max_temp = MAX_TEMP
