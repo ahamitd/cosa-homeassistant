@@ -402,6 +402,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                  "async_set_combi_range"):
         setattr(coordinator, name, observe_manual(getattr(coordinator, name), name))
 
+    from .adaptive.registry import enable_adaptive_sensors
+    enable_adaptive_sensors(hass, entry)
     await coordinator.adaptive.start()
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     try:

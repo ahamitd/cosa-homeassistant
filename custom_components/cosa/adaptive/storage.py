@@ -9,6 +9,7 @@ import json
 from homeassistant.helpers.storage import Store
 
 from .types import Window
+from .validation import decode_records, MAX_RECORDS
 
 MAX_WINDOWS = 25920
 MAX_BYTES = 8_000_000
@@ -73,22 +74,32 @@ class AdaptiveStorage:
         self.reason = None
         self._pending = False
         self.history_reset_after = 0.0
+        self.validation_records = []
+        self.validation_reason = None
 
     async def load(self, now, retention):
+        self.validation_reason = None
         try:
             raw = await self.store.async_load()
             cutoff = raw.get('history_reset_after', 0.0) if isinstance(raw, dict) else 0.0
             if type(cutoff) not in (int, float) or not isfinite(cutoff) or not 0 <= cutoff <= now:
                 raise ValueError('history_cutoff_invalid')
             self.history_reset_after = cutoff
+            try:
+                self.validation_records = decode_records(raw.get('validation', []) if isinstance(raw, dict) else [], now)
+            except (ValueError, TypeError):
+                self.validation_records = []
+                self.validation_reason = 'validation_invalid'
             return await self.hass.async_add_executor_job(decode, raw, now, retention)
         except Exception:
             self.reason = 'storage_invalid'
+            self.validation_records = []
             return [], [], []
 
-    def payload(self, windows, events, predictions):
+    def payload(self, windows, events, predictions, validation=None):
         payload = {'schema': 1, 'history_reset_after': getattr(self, 'history_reset_after', 0.0), 'windows': [asdict(row) for row in windows[-MAX_WINDOWS:]],
                    'events': events[-1000:], 'predictions': predictions[-512:]}
+        payload['validation'] = list(validation or [])[-MAX_RECORDS:]
         while len(json.dumps(payload, allow_nan=False).encode()) > MAX_BYTES and payload['windows']:
             payload['windows'] = payload['windows'][288:]
         return payload

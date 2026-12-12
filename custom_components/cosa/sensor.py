@@ -589,6 +589,8 @@ ADAPTIVE_SENSORS = {
     'adaptive_prediction_120m': ('°C', SensorDeviceClass.TEMPERATURE),
     'adaptive_mae_30m': ('°C', None),
     'adaptive_mae_60m': ('°C', None),
+    'adaptive_validation_samples_30m': (None, None),
+    'adaptive_validation_samples_60m': (None, None),
     'adaptive_next_preheat': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_next_comfort': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_habit_suggestion': (None, None),
@@ -602,11 +604,11 @@ def adaptive_sensors(coordinator, entry):
 
 
 class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
+    _attr_entity_registry_enabled_default = True
+
     def __init__(self, coordinator, entry, key):
         super().__init__(coordinator, entry, key)
         self._attr_native_unit_of_measurement, self._attr_device_class = ADAPTIVE_SENSORS[key]
-        if key not in ('adaptive_status', 'adaptive_time_to_target', 'adaptive_next_preheat', 'adaptive_model_kind'):
-            self._attr_entity_registry_enabled_default = False
         if key == 'adaptive_status':
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ['disabled', 'collecting', 'validating', 'ready', 'degraded', 'unavailable']
@@ -619,10 +621,18 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.engine.metrics.get(self._key)
+        value = self.engine.metrics.get(self._key)
+        if type(value) is float:
+            # Avoid recording insignificant floating-point changes every poll.
+            precision = 4 if self._key == 'adaptive_heat_loss' else 2
+            return round(value, precision)
+        return value
 
     @property
     def extra_state_attributes(self):
+        if self._key.startswith(('adaptive_mae_', 'adaptive_validation_samples_')):
+            horizon = 30 if self._key.endswith('30m') else 60
+            return self.engine.validation_summary.get(horizon, {'samples': 0, 'reason': 'waiting_for_future_observations'})
         if self._key == 'adaptive_model_kind':
             return {'source': self.engine.model_source,
                     'heat_loss_identified': self.engine.model is not None and self.engine.model.kind == 'rc' and not self.engine.model.constrained}

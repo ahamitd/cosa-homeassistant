@@ -1,3 +1,11 @@
+## 1.1.0b6 — 2026-12-12 — visible sensors and durable prospective validation
+
+- Enable every adaptive sensor by default; upgrade integration-disabled adaptive sensors while preserving user disables and legacy IDs/preferences.
+- Persist up to 400 completed prospective outcomes for seven days, with strict numerical validation and model-family isolation. Discard pending forecasts across restart or gaps.
+- Show sample counts, MAE, signed bias, empirical P90, persistence baseline and scenario coverage. Report changed-request forecast errors while excluding them from conditional readiness. Persistence fallback cannot satisfy model readiness.
+- Round published numerical sensor values to avoid insignificant per-poll recorder changes. No new Cosa requests or automatic device writes.
+- 92 tests pass on both supported HA/Python matrix rows, including registry migration, corruption isolation, restart, gap and prospective-scenario regressions.
+
 ## 1.1.0b5 — 2026-12-12 — bounded initial rate model
 
 - Solve the coupled box-constrained ridge problem explicitly instead of discarding every unconstrained fit with negative heat loss. Never flip coefficient signs.

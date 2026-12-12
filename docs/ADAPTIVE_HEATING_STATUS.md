@@ -1,7 +1,7 @@
 # Adaptive heating implementation and verification
 
 Base: `main` at `e5a5e130aa0067d67ee31a92134b2cc2c21e94da`.
-Branch: `feature/adaptive-heating`. The 1.1.0b4 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
+Branch: `feature/adaptive-heating`. The 1.1.0b6 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
 
 ## Implemented behavior
 
@@ -34,9 +34,9 @@ Branch: `feature/adaptive-heating`. The 1.1.0b4 package is a read-only shadow be
 | Habit acceptance | Suggestions can be transcribed/edited in the approved local plan | Dedicated accept/reject/edit recommendation wizard is a future UI enhancement |
 | Prediction uncertainty / house guarantees | No calibrated numeric interval or savings percentage | Real prospective distribution, broader beta observations and home-specific calibration |
 | Real beta acceptance | Not performed | Owner-supervised shadow period and physical test evidence |
-| HACS upgrade/downgrade on installed HA | Registry identity contracts tested; installed-device flow not performed | Separate owner test on an HA backup |
+| HACS upgrade/downgrade on installed HA | Owner HA upgraded through b5; restart and initial report model confirmed. b6 upgrade being validated; downgrade remains untested | Separate downgrade test on an HA backup |
 
-These boundaries are not represented as completed acceptance criteria. No live Cosa credentials were used. All HTTP tests use synthetic sessions. No real Cosa command, firmware experiment, existing release/tag overwrite or stable publication occurred.
+These boundaries are not represented as completed acceptance criteria. Local HA browser diagnostics were inspected in the owner’s authenticated session; no credentials were extracted. Automated HTTP tests use synthetic sessions. No real Cosa command, firmware experiment, existing release/tag overwrite or stable publication occurred.
 
 ## Test reproduction
 
@@ -88,3 +88,29 @@ endpoints, stable known targets and plausible slopes. No extrapolation before/af
 the final boiler/weather point, no unknown pairLost defaults, no missing outdoor
 replacement. Reset/configuration cutoffs are persisted. Derived report windows do
 not enter observed daily heat-request totals or hysteresis episode recommendations.
+
+
+## 1.1.0b5/b6 initial model and continuous validation
+
+The owner’s HA was upgraded to b5 through HACS and restarted. Runtime diagnostics
+confirmed a provisional rate-baseline model seeded from 251 reconstructed report
+windows, with 31 live windows at inspection, ready=false and automatic_api_writes=0.
+The model does not identify house heat loss. Longer report request parameters and
+physical rollback remain unverified. Retrospective scores change as the rolling
+report changes and must not be advertised as prospective accuracy.
+
+b6 enables all adaptive sensor defaults and migrates only integration-disabled
+adaptive sensor registry entries. User-disabled and unrelated entries are preserved.
+The feature mode remains off by default. Collection never depends on sensor state.
+Completed prospective outcomes are retained for seven days / 400 records, with
+strict allowlisting. Old schema-1 stores without this optional field still load;
+invalid validation records are discarded without erasing thermal windows. Pending
+predictions are not restored. Reset and known configuration changes clear evidence.
+
+Published-forecast MAE includes changed heating scenarios; conditional readiness
+uses the matched non-persistence subset only. Attributes include sample and matched
+counts, signed bias, empirical P90 and persistence baseline. Model family is the
+current live regime, source and kind; coefficients are recorded at each prediction.
+No calibrated numerical confidence interval is claimed; overlapping five-minute
+origins are not independent samples. Reload retains completed evidence, with new
+predictions waiting for fresh observations. Active commands remain unavailable.

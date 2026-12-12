@@ -194,6 +194,12 @@
           "rc": "Heat loss model (RC)",
           "rate_baseline": "Initial rate model"
         }
+      },
+      "adaptive_validation_samples_30m": {
+        "name": "Prospective validation samples 30 min"
+      },
+      "adaptive_validation_samples_60m": {
+        "name": "Prospective validation samples 60 min"
       }
     },
     "binary_sensor": {

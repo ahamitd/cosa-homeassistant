@@ -24,6 +24,7 @@ from .safety import capabilities, control_blockers
 from .schedule import next_transition, parse_plan
 from .storage import AdaptiveStorage, MAX_WINDOWS
 from .thermal_model import advance, estimate_heat_state
+from .validation import family, summarize, MAX_RECORDS, MAX_AGE
 from .report_history import reconstruct, merge, fit_initial, is_report
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +44,9 @@ class AdaptiveEngine:
         self.gateway = CommandGateway()
         self.windows, self.events, self.predictions = [], [], []
         self.outcomes = {30: [], 60: []}
+        self.validation_records = []
+        self.validation_summary = {}
+        self._validation_revision = 0
         self.model = self.sample = self.forecast = None
         self.metrics = {'adaptive_status': 'disabled', 'adaptive_last_decision': 'disabled'}
         self.plan = {}
@@ -71,6 +75,7 @@ class AdaptiveEngine:
         if self.mode == 'off':
             return
         self.windows, self.events, self.predictions = await self.storage.load(time.time(), self.retention)
+        self.validation_records = self.storage.validation_records
         self._report_reset_after = self.storage.history_reset_after
         live = [row for row in self.windows if not is_report(row)]
         if live and len(live[-1].regime) == 6:
@@ -98,6 +103,7 @@ class AdaptiveEngine:
             self.collector.reset()
             for prediction in self.predictions:
                 prediction['scenario_valid'] = False
+                prediction['continuity'] = False
             return
         # Consume every successful poll, even while a bounded fit runs in executor.
         now = time.time()
@@ -122,6 +128,8 @@ class AdaptiveEngine:
             self._report_reset_after = now
             self.storage.history_reset_after = now
             self.outcomes = {30: [], 60: []}
+            self.validation_records = []
+            self._validation_revision += 1
             self.predictions = []
             self.plan = {}
             self._last_fit = 0
@@ -142,17 +150,27 @@ class AdaptiveEngine:
         for prediction in self.predictions:
             if prediction.get('evaluated'):
                 continue
-            if not sample.usable or (previous and (previous.heat != sample.heat or now - previous.timestamp > 45)):
+            if not sample.usable or (previous and now - previous.timestamp > 45):
+                prediction['continuity'] = False
+            if previous and previous.heat != sample.heat:
                 prediction['scenario_valid'] = False
             difference = now - prediction['due']
             if difference > 45:
                 prediction['evaluated'] = True
-            elif difference >= 0 and sample.usable and prediction['scenario_valid']:
-                horizon = prediction['horizon']
-                self.outcomes[horizon].append((abs(sample.indoor - prediction['value']),
-                                               abs(sample.indoor - prediction['baseline'])))
-                self.outcomes[horizon] = self.outcomes[horizon][-200:]
+            elif difference >= 0 and sample.usable and prediction['continuity']:
+                self.validation_records.append({
+                    'issued': prediction['issued'], 'observed': now,
+                    'horizon': prediction['horizon'],
+                    'error': prediction['value'] - sample.indoor,
+                    'baseline_error': abs(sample.indoor - prediction['baseline']),
+                    'scenario_matched': prediction['scenario_valid'],
+                    'family': prediction['family'], 'coefficients': prediction['coefficients'],
+                    'basis': prediction['basis'],
+                })
+                self._validation_revision += 1
                 prediction['evaluated'] = True
+        self.validation_records = [r for r in self.validation_records[-MAX_RECORDS:]
+                                   if r['observed'] >= now - MAX_AGE]
         self.windows.extend(self.collector.push(sample))
         cutoff = now - self.retention * 86400
         self.windows = [row for row in self.windows[-MAX_WINDOWS:] if row.timestamp >= cutoff]
@@ -196,12 +214,12 @@ class AdaptiveEngine:
                     self._last_fit = 0
             if not self._closed:
                 self._publish(time.time())
-                key = (self._report_reset_after, len(self.windows), self.windows[0].timestamp if self.windows else None,
+                key = (self._validation_revision, self._report_reset_after, len(self.windows), self.windows[0].timestamp if self.windows else None,
                        self.windows[-1].timestamp if self.windows else None,
                        len(self.events), self.events[-1]['timestamp'] if self.events else None)
                 if key != self._persisted_key:
                     self._cached_payload = await self.hass.async_add_executor_job(
-                        self.storage.payload, list(self.windows), list(self.events), [])
+                        self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records))
                     if not self._closed:
                         self._persisted_key = key
                         self.storage.schedule(lambda: self._cached_payload)
@@ -221,9 +239,11 @@ class AdaptiveEngine:
                         'adaptive_history_samples': sum(is_report(row) for row in self.windows),
                         'adaptive_learning_days': len({int(row.timestamp // 86400) for row in self.windows}),
                         'adaptive_last_decision': 'model_not_ready',
-                        'adaptive_model_quality': 'low'}
+                        'adaptive_model_quality': 'low',
+                        'adaptive_validation_samples_30m': 0, 'adaptive_validation_samples_60m': 0}
         self.plan = {}
         self.prediction_basis = {}
+        self.validation_summary = {}
         if self.forecast:
             self.metrics['adaptive_forecast_age'] = max(0., (now - self.forecast.received) / 60)
         local = datetime.fromtimestamp(now, ZoneInfo(self.hass.config.time_zone))
@@ -240,6 +260,10 @@ class AdaptiveEngine:
             self.metrics['adaptive_last_decision'] = self.storage.reason
         if model is None:
             return
+        self.validation_summary, self.outcomes = summarize(
+            self.validation_records, family(sample, model, self.model_source), now)
+        for horizon in (30, 60):
+            self.metrics[f'adaptive_validation_samples_{horizon}m'] = self.validation_summary[horizon]['samples']
         prospective = all(len(self.outcomes[h]) >= 20 and mean(e for e, _ in self.outcomes[h]) <= limit
                           and mean(e for e, _ in self.outcomes[h]) < mean(b for _, b in self.outcomes[h])
                           for h, limit in ((30, .2), (60, .3)))
@@ -252,8 +276,8 @@ class AdaptiveEngine:
                              'adaptive_response_delay': model.tau * 60,
                              'adaptive_heating_rate': model.a * (sample.outdoor - sample.indoor) + model.b + model.c,
                              'adaptive_cooling_rate': model.a * (sample.outdoor - sample.indoor) + model.c,
-                             'adaptive_mae_30m': mean(e for e, _ in self.outcomes[30]) if self.outcomes[30] else None,
-                             'adaptive_mae_60m': mean(e for e, _ in self.outcomes[60]) if self.outcomes[60] else None})
+                             'adaptive_mae_30m': self.validation_summary[30]['mae'],
+                             'adaptive_mae_60m': self.validation_summary[60]['mae']})
         if extrapolating or (all(len(self.outcomes[h]) >= 20 for h in (30, 60)) and not prospective):
             self.metrics['adaptive_status'] = 'degraded'
         values, _ = simulate(model, self.forecast, now, sample.indoor, float(sample.heat), 120, q=self._q)
@@ -276,7 +300,10 @@ class AdaptiveEngine:
             self._last_prediction = now
             for horizon in (30, 60):
                 if horizon in values:
-                    self.predictions.append({'due': now + horizon * 60, 'value': values[horizon],
+                    self.predictions.append({'issued': now, 'due': now + horizon * 60, 'value': values[horizon],
+                                             'family': family(sample, model, self.model_source),
+                                             'coefficients': [model.a, model.b, model.c, model.tau],
+                                             'basis': self.prediction_basis[horizon], 'continuity': True,
                                              'baseline': sample.indoor, 'horizon': horizon,
                                              'scenario_valid': True, 'evaluated': False})
         self.metrics['adaptive_last_decision'] = 'active_control_unavailable' if ready else 'model_not_ready'
@@ -306,7 +333,7 @@ class AdaptiveEngine:
             self._pending_preference = {'timestamp': time.time(), 'profile': profile}
 
     async def _payload(self):
-        return await self.hass.async_add_executor_job(self.storage.payload, list(self.windows), list(self.events), [])
+        return await self.hass.async_add_executor_job(self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records))
 
     async def recalculate(self):
         """Analyze existing measurements; a button press is not a new observation."""
@@ -325,6 +352,9 @@ class AdaptiveEngine:
             await asyncio.gather(self._task, return_exceptions=True)
         self.windows, self.events, self.predictions = [], [], []
         self.outcomes = {30: [], 60: []}
+        self.validation_records = []
+        self.validation_summary = {}
+        self._validation_revision += 1
         self.model = None
         self.collector.reset()
         self._last_fit = 0
@@ -362,7 +392,9 @@ class AdaptiveEngine:
         return {'mode': self.mode, 'metrics': {k: v.isoformat() if isinstance(v, datetime) else v for k, v in self.metrics.items()},
                 'capabilities': capabilities(), 'blockers': control_blockers(self.sample),
                 'history': self.history, 'recorder_history': self.recorder_history, 'model_source': self.model_source, 'model': asdict(self.model) if self.model else None,
-                'prospective_counts': {str(h): len(rows) for h, rows in self.outcomes.items()},
+                'prospective_counts': {str(h): data['samples'] for h, data in self.validation_summary.items()},
+                'prospective_validation': self.validation_summary,
+                'validation_storage': self.storage.validation_reason or 'ok',
                 'automatic_api_writes': 0, 'recommendation': self.recommendation,
                 'mpc_preview': self.preview, 'plan': self.plan,
                 'prediction_basis': self.prediction_basis,

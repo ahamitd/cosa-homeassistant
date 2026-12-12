@@ -1,15 +1,7 @@
 """Real HA entity classes, coordinator, Store and config entries; Cosa is mocked."""
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import json
-import inspect
 import time
-
-import pytest
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-import logging
 
 from custom_components.cosa.adaptive.engine import AdaptiveEngine
 from custom_components.cosa.adaptive.command_gateway import CommandGateway
@@ -20,29 +12,7 @@ from custom_components.cosa.climate import CosaClimate
 from custom_components.cosa.number import CosaCombiWorkRangeNumber, CosaCombiStopRangeNumber
 from custom_components.cosa.config_flow import CosaOptionsFlow
 from custom_components.cosa.sensor import adaptive_sensors
-
-
-def config_entry(**kwargs):
-    params = inspect.signature(ConfigEntry).parameters
-    extras = {'discovery_keys': {}, 'options': {}, 'subentries_data': [], 'unique_id': None, 'state': ConfigEntryState.SETUP_IN_PROGRESS}
-    return ConfigEntry(**{key: value for key, value in extras.items() if key in params}, **kwargs)
-
-
-@pytest.fixture
-async def context(tmp_path):
-    hass = HomeAssistant(str(tmp_path))
-    hass.config.time_zone = 'Europe/Istanbul'
-    hass.config_entries = SimpleNamespace(async_forward_entry_setups=AsyncMock(), async_unload_platforms=AsyncMock(return_value=True))
-    entry = config_entry(version=1, minor_version=1, domain='cosa', title='Synthetic',
-                        data={'email': 'test@example.invalid', 'password': 'fake', 'endpoint_id': 'fixture'},
-                        source='user', entry_id='entry-one')
-    kwargs = {'config_entry': entry} if 'config_entry' in inspect.signature(DataUpdateCoordinator).parameters else {}
-    coordinator = DataUpdateCoordinator(hass, logging.getLogger(__name__), name='fixture', **kwargs)
-    coordinator.data = {'endpoint': {'temperature': 22, 'mode': 'schedule', 'option': 'home',
-                                     'homeTemperature': 24, 'combiState': 'on', 'device': {'isConnected': True},
-                                     'pidWindowLow': 0., 'pidWindowHigh': 0.}}
-    yield hass, entry, coordinator
-    await hass.async_stop()
+from conftest import config_entry
 
 
 async def test_off_does_not_load_or_save_or_attach_listener(context):
@@ -217,14 +187,18 @@ async def test_engine_ready_forecasts_preheat_and_drift(context):
         await engine._task
     now = time.time()
     engine.model = Model(.02, 1., 0., outdoor_min=-3, outdoor_max=8, ready=True)
-    engine.outcomes = {30: [(.1, .3)] * 20, 60: [(.2, .5)] * 20}
+    from test_validation import record
+    engine.model_source = 'live'
+    engine.validation_records = [record(now, h, error=e, baseline=b, regime=engine.sample.regime)
+                                 for h, e, b in ((30, .1, .3), (60, .2, .5)) for _ in range(20)]
     engine._publish(now)
     assert engine.metrics['adaptive_status'] == 'ready'
     assert engine.metrics['adaptive_prediction_30m'] > 22
     assert engine.plan['control_allowed'] is False
     assert engine.metrics['adaptive_time_to_target'] == 0  # Current sleep target already met.
     assert engine.preview is not None
-    engine.outcomes = {30: [(.5, .3)] * 20, 60: [(.8, .5)] * 20}
+    engine.validation_records = [record(now, h, error=e, baseline=b, regime=engine.sample.regime)
+                                 for h, e, b in ((30, .5, .3), (60, .8, .5)) for _ in range(20)]
     engine._publish(now)
     assert engine.metrics['adaptive_status'] == 'degraded'
     engine._last_fit = now

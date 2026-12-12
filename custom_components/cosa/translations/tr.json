@@ -194,6 +194,12 @@
           "rc": "Isı kaybı modeli (RC)",
           "rate_baseline": "Başlangıç hız modeli"
         }
+      },
+      "adaptive_validation_samples_30m": {
+        "name": "30 dakika doğrulama örnekleri"
+      },
+      "adaptive_validation_samples_60m": {
+        "name": "60 dakika doğrulama örnekleri"
       }
     },
     "binary_sensor": {

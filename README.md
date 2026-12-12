@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b5 shadow beta
+## Adaptive heating — v1.1.0b6 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -332,3 +332,33 @@ is always persistence. No calibrated prediction intervals are claimed.
 The house-specific retrospective result is not a prospective accuracy guarantee.
 Model type, source and per-horizon basis are visible in HA. Existing live samples
 and ordinary Cosa control remain unchanged. No automatic device writes are enabled.
+
+
+### Ready-to-view sensors and durable validation (1.1.0b6)
+
+All adaptive sensors are enabled by default. New installations do not require
+individually enabling forecasts, model quality or sample counters. Upgrades also
+enable adaptive sensors previously disabled by the integration; deliberate user
+disables and legacy sensor preferences are preserved. Learning itself still starts
+off and reads coordinator data independently of entity visibility or Recorder.
+
+Completed 30/60-minute prospective outcomes survive restart for up to seven days
+and 400 records per thermostat. Pending predictions are discarded on restart;
+missing measurements or connection gaps are never filled in as validation data.
+Historical report holdout and independent future observations remain separate.
+
+MAE sensors report all valid published forecasts, including those where the
+heating-request scenario changed. Their attributes show signed bias (prediction
+minus observation), empirical 90th-percentile absolute error, persistence MAE,
+scenario-matched count and last observation time. Separate count sensors make an
+unknown error with zero samples understandable. Only scenario-matched model
+predictions contribute to readiness; persistence fallback does not certify a model.
+Records from different regimes, model kinds or live/report sources do not mix.
+Outcomes include the coefficients used at issue time. Forecast origins are five
+minutes apart and their horizons overlap; counts are not independent experiments.
+
+Türkçe: Adaptif sensörler artık varsayılan etkindir. Motor sensörlerden değil Cosa
+coordinator verisinden öğrenir. Yalnız öğrenmeyi bir kez seçmek yeterlidir. İleri
+hata ve örnek sayıları yeniden başlatmada korunur; henüz gerçekleşmemiş tahminler
+ve bağlantı boşlukları doğrulama sonucu sayılmaz. İlk hız modeli ve doğrulanmamış
+cihaz yetenekleri aktif kontrole izin vermez.
