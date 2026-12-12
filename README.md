@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b2 shadow beta
+## Adaptive heating — v1.1.0b3 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -301,3 +301,10 @@ allowlisted thermal/state examples; unknown values and identifiers are redacted.
 This inspection does not import rows into training, guess period parameters, or
 use report summaries as measurements. The next verified report adapter will use
 real schema evidence. Existing live learning continues unchanged.
+
+
+In 1.1.0b3, `reports_evidence` also includes bounded field inventories,
+measurement counts and complete allowlisted rows for small reports. Boolean
+`combiStateOn` and `pairLost` fields are preserved. Interleaved events do not
+establish continuous heating by themselves; historical RC training stays blocked
+until outdoor observations, continuity and configuration provenance are verified.

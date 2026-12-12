@@ -12,6 +12,7 @@ import re
 from .forecast import number, timestamp
 
 MAX_ROWS = 9
+MAX_COMPLETE_ROWS = 256
 MAX_FIELDS = 24
 MAX_BYTES = 24_000
 MAX_SCAN = 100_000
@@ -23,7 +24,7 @@ TEMPERATURE_KEYS = frozenset((
     'placetemperature', 'targettemperature', 'settemperature', 'homeTemperature'.lower(),
     'awaytemperature', 'sleeptemperature', 'customtemperature', 'indoor', 'outdoor', 'target',
 ))
-STATE_KEYS = frozenset(('combistate', 'heating', 'heatingstate', 'heatrequest', 'heatingrequest',
+STATE_KEYS = frozenset(('combistateon', 'pairlost', 'combistate', 'heating', 'heatingstate', 'heatrequest', 'heatingrequest',
                         'mode', 'option', 'profile', 'openwindowstate', 'isconnected', 'powerstate'))
 STATE_VALUES = frozenset(('on', 'off', 'open', 'closed', 'manual', 'auto', 'schedule',
                           'turbo', 'ventilation', 'home', 'sleep', 'away', 'custom',
@@ -136,8 +137,48 @@ def report_evidence(report):
         result['row_count'] = len(rows)
         result['sampled_rows'] = [{'index': index, 'fields': row_example(rows[index])}
                                   for index in positions(len(rows))]
-        stamps, deltas = [], []
         fields = {}
+        inventory = {}
+        required = {'temperature': 0, 'outdoor': 0, 'heat': 0}
+        for row in rows[:MAX_SCAN]:
+            if not isinstance(row, dict):
+                continue
+            for field, value in list(row.items())[:MAX_FIELDS]:
+                label = safe_key(field)
+                if label not in inventory and len(inventory) >= 64:
+                    continue
+                item = inventory.setdefault(label, {'present': 0, 'null': 0, 'types': set()})
+                item['present'] += 1
+                item['null'] += value is None
+                item['types'].add(kind(value))
+            required['temperature'] += number(row.get('temperature'), 0, 50) is not None
+            required['outdoor'] += any(number(row.get(key), -60, 60) is not None
+                                       for key in ('outdoorTemperature', 'placeTemperature'))
+            required['heat'] += type(row.get('combiStateOn')) is bool
+        result['field_inventory'] = {key: {**item, 'types': sorted(item['types'])}
+                                     for key, item in list(inventory.items())[:64]}
+        result['named_measurement_counts'] = required
+        result['assessment'] = {
+            'outdoor_measurements_seen': required['outdoor'] > 0,
+            'heating_events_seen': required['heat'] > 0,
+            'indoor_measurements_seen': required['temperature'] > 0,
+            'sparse_event_continuity_verified': False,
+            'historical_regime_verified': False,
+            'can_train_rc_model': False,
+        }
+        # A small complete report is more useful than repeatedly sampling away state changes.
+        result['cleaned_rows'] = []
+        if len(rows) <= MAX_COMPLETE_ROWS:
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                result['cleaned_rows'].append({
+                    safe_key(key): scalar(key, value)
+                    for key, value in list(row.items())[:MAX_FIELDS]
+                    if normalized(key) in TIME_KEYS | TEMPERATURE_KEYS | STATE_KEYS
+                    and not isinstance(value, (dict, list))
+                })
+        result['complete_rows_exported'] = len(rows) == len(result['cleaned_rows'])
         # No timestamp column is selected automatically. Each named candidate is measured separately.
         for row in rows[:MAX_SCAN]:
             if not isinstance(row, dict):
@@ -169,4 +210,7 @@ def report_evidence(report):
         result.pop('data_structure', None)
         result.pop('sampled_rows', None)
         result['evidence_truncated'] = True
+        if len(json.dumps(result, allow_nan=False).encode()) > MAX_BYTES:
+            result.pop('cleaned_rows', None)
+            result['complete_rows_exported'] = False
     return result

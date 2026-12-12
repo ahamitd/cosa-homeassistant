@@ -1,3 +1,10 @@
+## 1.1.0b3 — 2026-12-12 — sparse report evidence
+
+- Preserve actual boolean `combiStateOn` and `pairLost` values in allowlisted diagnostics.
+- Inspect the field inventory across the bounded report, including measurement counts, rather than inferring missing data from nine sampled rows.
+- Export a small complete cleaned report (up to 256 rows, within the existing 24 KB cap) to inspect interleaved temperature/boiler events.
+- Keep sparse-event continuity, historical calibration and RC training unverified; no guessed outdoor history, duration or range parameters.
+
 ## 1.1.0b2 — 2026-12-12 — report schema inspection
 
 - Added bounded, allowlisted report evidence to HA diagnostics from the existing coordinator response; no extra API calls or control commands.
