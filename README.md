@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — shadow development
+## Adaptive heating — v1.1.0b1 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -290,4 +290,4 @@ Mevcut sensörler, preset'ler, servisler ve açık pencere koruması korunur.
 See [implementation status and device validation](docs/ADAPTIVE_HEATING_STATUS.md)
 and [the full development specification](docs/ADAPTIVE_HEATING.md). Existing Recorder
 states and report summaries are not silently accepted as trusted thermal training.
-No beta/stable release is published by this change.
+This is an opt-in prerelease for testing through Home Assistant; stable release and active control remain separate.

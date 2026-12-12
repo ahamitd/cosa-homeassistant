@@ -1,7 +1,7 @@
 # Adaptive heating implementation and verification
 
 Base: `main` at `e5a5e130aa0067d67ee31a92134b2cc2c21e94da`.
-Branch: `feature/adaptive-heating`. This change prepares a read-only shadow implementation, not an active beta or stable release. Manifest version, config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
+Branch: `feature/adaptive-heating`. The 1.1.0b1 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
 
 ## Implemented behavior
 
@@ -20,7 +20,7 @@ Branch: `feature/adaptive-heating`. This change prepares a read-only shadow impl
 - Options, mode select, diagnostic/status/prediction sensors, always-false control readiness binary sensor, local recalculation, armed single-use local reset, TR/EN adaptive translations and allowlisted diagnostics.
 - Existing API payloads and service routing remain unchanged. The adaptive gateway has no API object and denies every write, retry, restore and replay. Existing global Cosa services are never used by adaptive code.
 - Existing 0.0 hysteresis companion values are preserved. Existing climate feature flags work on both tested HA versions. API payload/response logging was removed to avoid echoing identifiers or unexpected secrets.
-- Two-version test workflow, lint/import checks and inspected runtime ZIP builder. Release asset upload uses `gh release upload` with job-scoped contents permission; this PR does not publish a release.
+- Two-version test workflow, lint/import checks and inspected runtime ZIP builder. Release asset upload uses `gh release upload` with job-scoped contents permission; release publication remains an explicit owner action.
 
 ## Scope that remains blocked or limited
 
@@ -36,7 +36,7 @@ Branch: `feature/adaptive-heating`. This change prepares a read-only shadow impl
 | Real beta acceptance | Not performed | Owner-supervised shadow period and physical test evidence |
 | HACS upgrade/downgrade on installed HA | Registry identity contracts tested; installed-device flow not performed | Separate owner test on an HA backup |
 
-These boundaries are not represented as completed acceptance criteria. No live Cosa credentials were used. All HTTP tests use synthetic sessions. No real Cosa command, firmware experiment, release/tag overwrite or stable publication occurred.
+These boundaries are not represented as completed acceptance criteria. No live Cosa credentials were used. All HTTP tests use synthetic sessions. No real Cosa command, firmware experiment, existing release/tag overwrite or stable publication occurred.
 
 ## Test reproduction
 

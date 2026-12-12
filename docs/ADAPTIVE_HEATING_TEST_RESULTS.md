@@ -17,6 +17,6 @@ Coverage includes deterministic synthetic RC/inertia learning, chronological hol
 
 A 25,920-row (90-day) synthetic Store payload stays below 8 MB, prunes correctly to 30 days and serializes/decodes within the five-second test bound on this development machine. Low-resource appliance profiling remains a beta task.
 
-Unverified: physical API/firmware capabilities, schedule/report timestamp and runtime semantics, forecast production-time semantics, independent expiry/rollback, device restart/offline safety, house-specific prospective accuracy and HACS installed upgrade/downgrade. Active writes remain structurally unavailable. Stable and beta releases have not been published.
+Unverified: physical API/firmware capabilities, schedule/report timestamp and runtime semantics, forecast production-time semantics, independent expiry/rollback, device restart/offline safety, house-specific prospective accuracy and HACS installed upgrade/downgrade. Active writes remain structurally unavailable. This report records the pre-publication checks for the 1.1.0b1 shadow beta; no active-control or stable release is implied.
 
 CI workflow runs the same checks on Ubuntu for both HA/Python combinations. Remote CI status must be read from the PR; local test success is not represented as remote CI completion.

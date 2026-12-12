@@ -1,8 +1,8 @@
-## Unreleased — adaptive shadow development
+## 1.1.0b1 — 2026-12-12 — read-only shadow beta
 
 - Added opt-in local thermal learning, hourly Cosa forecast simulation, conditional ETA and local comfort-plan suggestions.
 - Added read-only hysteresis recommendations, MPC preview, confirmed HA profile habit analysis, TR/EN options/entities and bounded per-device storage.
-- Automatic control remains unavailable pending physical capability/rollback validation; no stable release is created.
+- Automatic control remains unavailable pending physical capability/rollback validation; this prerelease does not enable active control.
 - Preserved legacy IDs, presets, service payloads and HA 2024.1 minimum; fixed zero hysteresis preservation and climate feature compatibility.
 - Added synthetic API, model, safety, storage and lifecycle tests, two-version CI and checked release packaging.
 
