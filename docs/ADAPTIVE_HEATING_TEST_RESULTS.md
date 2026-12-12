@@ -1,3 +1,19 @@
+## 1.1.0b4 — report bootstrap verification
+
+74 tests pass on HA 2024.1.0 / Python 3.12 and HA 2025.12.0 / Python 3.13.
+Adaptive statement coverage: 91%. Ruff, compileall and checked 38-file runtime ZIP pass.
+New synthetic sparse-report tests include a provisional initial model, timezone-aware
+UTC alignment, interpolation limits, paired boiler transitions, missing weather,
+invalid pairing, gaps, live-priority dedup, persistence and reset/restart isolation.
+The real owner's report established field names and sparse event layout; its outdoor
+values were removed by the old exporter, so the owner's actual fitted coefficients
+cannot yet be certified from that exported file. HA must run the new importer against
+its cached raw report and return a new diagnostic to verify the live beta outcome.
+No extra cloud requests or device writes. Unknown historical configuration and event
+continuity remain explicit hypotheses. Report fits never authorize active control.
+
+---
+
 # Adaptive shadow verification — 2026-12-12
 
 Base commit: `e5a5e130aa0067d67ee31a92134b2cc2c21e94da`.

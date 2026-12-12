@@ -23,7 +23,8 @@ from .predictor import simulate
 from .safety import capabilities, control_blockers
 from .schedule import next_transition, parse_plan
 from .storage import AdaptiveStorage, MAX_WINDOWS
-from .thermal_model import advance, train
+from .thermal_model import advance
+from .report_history import reconstruct, merge, fit_initial, is_report
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,7 +48,11 @@ class AdaptiveEngine:
         self.plan = {}
         self.recommendation = {}
         self.preview = None
-        self.history = {'reason': 'disabled', 'rows': 0}
+        self.history = {'reason': 'disabled', 'imported_windows': 0}
+        self.recorder_history = {'reason': 'disabled', 'rows': 0}
+        self.model_source = None
+        self._last_report_import = 0
+        self._report_reset_after = 0
         self._remove_listener = self._remove_stop = None
         self._task = self._bootstrap_task = None
         self._closed = False
@@ -65,8 +70,10 @@ class AdaptiveEngine:
         if self.mode == 'off':
             return
         self.windows, self.events, self.predictions = await self.storage.load(time.time(), self.retention)
-        if self.windows and len(self.windows[-1].regime) == 6:
-            self._segment = self.windows[-1].regime[-1]
+        self._report_reset_after = self.storage.history_reset_after
+        live = [row for row in self.windows if not is_report(row)]
+        if live and len(live[-1].regime) == 6:
+            self._segment = live[-1].regime[-1]
         self.metrics['adaptive_status'] = 'collecting'
         self._remove_listener = self.coordinator.async_add_listener(self.updated)
         self._remove_stop = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._stop_event)
@@ -75,7 +82,7 @@ class AdaptiveEngine:
             self._bootstrap_task = self.hass.async_create_task(self._bootstrap())
 
     async def _bootstrap(self):
-        self.history = await bootstrap(self.hass, self.entry)
+        self.recorder_history = await bootstrap(self.hass, self.entry)
 
     async def _stop_event(self, event):
         await self.stop()
@@ -108,6 +115,11 @@ class AdaptiveEngine:
         self.sample = sample
         if previous and sample.regime != previous.regime:
             self.model = None
+            self.model_source = None
+            # A known configuration change invalidates historical seeds as well.
+            self.windows = [row for row in self.windows if not is_report(row)]
+            self._report_reset_after = now
+            self.storage.history_reset_after = now
             self.outcomes = {30: [], 60: []}
             self.predictions = []
             self.plan = {}
@@ -155,15 +167,34 @@ class AdaptiveEngine:
     async def _analyze(self):
         try:
             now = time.time()
+            retry = 300 if self.history.get('reason') == 'report_missing' else 1800
+            if now - self._last_report_import >= retry:
+                self._last_report_import = now
+                data = self.coordinator.data or {}
+                imported, report_info = await self.hass.async_add_executor_job(
+                    reconstruct, data.get('reports'), now, self.retention)
+                if self._closed:
+                    return
+                imported = [row for row in imported if row.timestamp > self._report_reset_after]
+                self.windows = merge(self.windows, imported, now, self.retention)
+                report_info['imported_windows'] = sum(is_report(row) for row in self.windows)
+                self.history = report_info
             if self.windows and now - self._last_fit >= 3600:
                 self._last_fit = now
                 generation = self.gateway.generation
-                model = await self.hass.async_add_executor_job(train, list(self.windows))
+                model, source = await self.hass.async_add_executor_job(fit_initial, list(self.windows), now)
                 if not self._closed and generation == self.gateway.generation:
                     self.model = model
+                    self.model_source = source
+                    self.history['seed_fit'] = {
+                        'cosa_report_provisional': 'fitted', 'live': 'live_preferred',
+                    }.get(source, 'insufficient_or_unphysical_fit')
+                elif not self._closed:
+                    self._last_fit = 0
             if not self._closed:
                 self._publish(time.time())
-                key = (self.windows[-1].timestamp if self.windows else None,
+                key = (self._report_reset_after, len(self.windows), self.windows[0].timestamp if self.windows else None,
+                       self.windows[-1].timestamp if self.windows else None,
                        len(self.events), self.events[-1]['timestamp'] if self.events else None)
                 if key != self._persisted_key:
                     self._cached_payload = await self.hass.async_add_executor_job(
@@ -183,7 +214,8 @@ class AdaptiveEngine:
     def _publish(self, now):
         sample, model = self.sample, self.model
         self.metrics = {'adaptive_status': 'collecting',
-                        'adaptive_valid_samples': len(self.windows),
+                        'adaptive_valid_samples': sum(not is_report(row) for row in self.windows),
+                        'adaptive_history_samples': sum(is_report(row) for row in self.windows),
                         'adaptive_learning_days': len({int(row.timestamp // 86400) for row in self.windows}),
                         'adaptive_last_decision': 'model_not_ready',
                         'adaptive_model_quality': 'low'}
@@ -192,7 +224,7 @@ class AdaptiveEngine:
             self.metrics['adaptive_forecast_age'] = max(0., (now - self.forecast.received) / 60)
         local = datetime.fromtimestamp(now, ZoneInfo(self.hass.config.time_zone))
         midnight = local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        today = [row for row in self.windows[-600:] if row.timestamp > midnight]
+        today = [row for row in self.windows[-600:] if row.timestamp > midnight and not is_report(row)]
         self.metrics['adaptive_today_heat_request'] = sum(row.heat * row.coverage / 12 for row in today)
         self.metrics['adaptive_cycles_today'] = sum(a.heat < .2 and b.heat > .8 and b.timestamp - a.timestamp == 300
                                                    for a, b in zip(today, today[1:]))
@@ -225,7 +257,7 @@ class AdaptiveEngine:
         _, eta = simulate(model, self.forecast, now, sample.indoor, 1.0, 360, sample.target, self._q)
         self.metrics['adaptive_time_to_target'] = eta
         if self.entry.options.get('adaptive_hysteresis', False):
-            self.recommendation = hysteresis_suggestion(sample, self.windows[-2016:], self.events, ready)
+            self.recommendation = hysteresis_suggestion(sample, [row for row in self.windows[-2016:] if not is_report(row)], self.events, ready)
             self.metrics['adaptive_inertia'] = self.recommendation.get('observed_inertia')
             self.metrics['adaptive_hysteresis_suggestion'] = self.recommendation['reason']
         if now - self._last_prediction >= 300:
@@ -288,12 +320,17 @@ class AdaptiveEngine:
         self.model = None
         self.collector.reset()
         self._last_fit = 0
+        self._report_reset_after = time.time()
+        self.storage.history_reset_after = self._report_reset_after
+        self._last_report_import = 0
+        self.model_source = None
+        self.history = {'reason': 'reset', 'imported_windows': 0}
         self.storage.reason = None
         if self.mode != 'off':
             await self.storage.save(await self._payload())
             self.updated()
         else:
-            await self.storage.store.async_remove()
+            await self.storage.save(await self._payload())
 
     async def stop(self):
         if self._closed:
@@ -316,7 +353,7 @@ class AdaptiveEngine:
     def diagnostics(self):
         return {'mode': self.mode, 'metrics': {k: v.isoformat() if isinstance(v, datetime) else v for k, v in self.metrics.items()},
                 'capabilities': capabilities(), 'blockers': control_blockers(self.sample),
-                'history': self.history, 'model': asdict(self.model) if self.model else None,
+                'history': self.history, 'recorder_history': self.recorder_history, 'model_source': self.model_source, 'model': asdict(self.model) if self.model else None,
                 'prospective_counts': {str(h): len(rows) for h, rows in self.outcomes.items()},
                 'automatic_api_writes': 0, 'recommendation': self.recommendation,
                 'mpc_preview': self.preview, 'plan': self.plan,

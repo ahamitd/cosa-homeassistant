@@ -1,7 +1,7 @@
 # Adaptive heating implementation and verification
 
 Base: `main` at `e5a5e130aa0067d67ee31a92134b2cc2c21e94da`.
-Branch: `feature/adaptive-heating`. The 1.1.0b1 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
+Branch: `feature/adaptive-heating`. The 1.1.0b4 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
 
 ## Implemented behavior
 
@@ -28,7 +28,7 @@ Branch: `feature/adaptive-heating`. The 1.1.0b1 package is a read-only shadow be
 |---|---|---|
 | Active preheat/early-stop/hysteresis writes | Unavailable, all commands denied | Physical, target-limited temporary override and independent rollback, supported heating/window schemas and firmware-specific limits |
 | Native weekly schedule read/write | Unknown, not invented from `setSchedule` constant | Authorized anonymized response/request contract and device verification |
-| Cosa report bootstrap | Not imported into thermal training | Time series timestamp, units and heat-request semantics |
+| Cosa report bootstrap | Provisional seed from observed sparse layout; separate unknown regime; never control-ready | Longer request periods and physical continuity/configuration still unverified |
 | Legacy Recorder bootstrap | Optional bounded coverage inspection, not thermal training | Raw trusted regime, availability and request provenance; existing binary entities default missing data to false and targets can be optimistic |
 | Forecast provider production freshness | Unknown; receipt and hourly coverage checked | Real anonymized Cosa forecast with documented time/unit semantics |
 | Habit acceptance | Suggestions can be transcribed/edited in the approved local plan | Dedicated accept/reject/edit recommendation wizard is a future UI enhancement |
@@ -66,3 +66,25 @@ Matrix: HA 2024.1.0 / Python 3.12 and HA 2025.12.0 / Python 3.13. `pycares<5` is
 8. To roll back, select off, install the prior stable version and restart HA. The adaptive Store can remain unused; it does not alter legacy configuration. No automatic override requires restoration in this shadow implementation.
 
 Active capability testing needs a separate reviewed implementation and explicit owner authorization. Verify read-back and cloud/device expiry while HA and internet are offline before enabling any automatic write. Do not use turbo or ventilation as a surrogate for a verified target-limited override.
+
+
+## 1.1.0b4 report bootstrap update
+
+The owner's real diagnostics confirmed `time`, `temperature`, `outsideTemperature`,
+`targetTemperature`, `combiStateOn` and `pairLost`, with one-second old/new boiler
+transition pairs. The earlier diagnostic outdoor count was wrong because it omitted
+`outsideTemperature`; this is corrected. Report values remain local; tests use
+synthetic data with that layout.
+
+The new importer creates provisional five-minute windows with explicit interpolation
+and matching-endpoint persistence assumptions. It does not prove event completeness,
+past calibration, physical burner operation or model accuracy. A report seed always
+has ready=false and is fitted separately from the current live regime. A current
+live fit takes precedence. UTC overlap dedup prioritizes live data. The 90-day local
+retention is not a claim that the Cosa API can return 90 days in one request.
+
+Historical intervals require bounded room/weather brackets, two valid paired boiler
+endpoints, stable known targets and plausible slopes. No extrapolation before/after
+the final boiler/weather point, no unknown pairLost defaults, no missing outdoor
+replacement. Reset/configuration cutoffs are persisted. Derived report windows do
+not enter observed daily heat-request totals or hysteresis episode recommendations.

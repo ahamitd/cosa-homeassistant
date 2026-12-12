@@ -1,3 +1,12 @@
+## 1.1.0b4 — 2026-12-12 — provisional report bootstrap
+
+- Recognize the actually observed `outsideTemperature` field in both diagnostics and historical reconstruction; fix the earlier zero outdoor counter.
+- Reconstruct bounded five-minute windows from raw time/temperature/outsideTemperature/targetTemperature/combiStateOn/pairLost events, retaining explicit uncertainty about persistence and historical configuration.
+- Fit a provisional read-only initial RC model when sufficient physically plausible data exists. Prefer a current live-regime model once it can be fitted; never mark a report seed control-ready.
+- Merge UTC windows with live priority and retention bounds, persist report windows without changing the existing window storage contract, and refresh the bootstrap at most every 30 minutes from already-fetched reports.
+- Preserve reset/configuration cutoffs across restart. Exclude reconstructed windows from observed daily runtime and hysteresis episode metrics. Add report sample count and model-source diagnostics.
+- No new API parameters, longer-period request claims, extra polling or automatic device writes.
+
 ## 1.1.0b3 — 2026-12-12 — sparse report evidence
 
 - Preserve actual boolean `combiStateOn` and `pairLost` values in allowlisted diagnostics.

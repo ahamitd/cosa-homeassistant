@@ -184,6 +184,9 @@
       },
       "adaptive_cycles_today": {
         "name": "Observed request cycles today"
+      },
+      "adaptive_history_samples": {
+        "name": "Report-derived training windows"
       }
     },
     "binary_sensor": {

@@ -102,3 +102,9 @@ def test_complete_export_is_bounded_for_many_fields_and_never_exports_unknown_va
     assert 'PRIVATE' not in encoded and '41.123' not in encoded
     if 'cleaned_rows' not in result:
         assert not result['complete_rows_exported']
+
+
+def test_observed_outside_temperature_name_is_preserved_and_counted():
+    result = report_evidence({'data': [{'time': NOW, 'outsideTemperature': -3.}]})
+    assert result['cleaned_rows'][0]['outsideTemperature'] == -3.
+    assert result['named_measurement_counts']['outdoor'] == 1

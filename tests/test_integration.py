@@ -262,3 +262,39 @@ async def test_diagnostics_inspects_cached_reports_without_network_or_collection
     assert coordinator.data['reports']['data'][0]['token'] == 'private-token'
     assert not coordinator.api.mock_calls
     assert not coordinator.adaptive.windows
+
+
+async def test_cached_report_bootstraps_provisional_model_and_preserves_reset(context):
+    from test_report_history import report, NOW
+    hass, entry, coordinator = context
+    object.__setattr__(entry, 'options', {'adaptive_mode': 'learning'})
+    now = time.time()
+    raw = report(hours=48)
+    offset = now-49*3600-NOW
+    for row in raw['data']:
+        row['time'] += offset
+    coordinator.data['reports'] = raw
+    coordinator.data['forecast'] = {'hourly': [{'time': now+i*3600, 'temperature': 0.} for i in range(8)]}
+    coordinator.api = MagicMock()
+    engine = AdaptiveEngine(hass, entry, coordinator)
+    await engine.start()
+    await engine._task
+    assert engine.history['imported_windows'] > 200
+    assert engine.model is not None and not engine.model.ready
+    assert engine.model_source == 'cosa_report_provisional'
+    assert engine.metrics['adaptive_history_samples'] > 200
+    assert engine.metrics['adaptive_valid_samples'] == 0
+    assert engine.metrics['adaptive_today_heat_request'] == 0
+    assert not coordinator.api.mock_calls
+    await engine.reset()
+    if engine._task:
+        await engine._task
+    assert not engine.windows and engine.model is None
+    cutoff = engine._report_reset_after
+    await engine.stop()
+    restarted = AdaptiveEngine(hass, entry, coordinator)
+    await restarted.start()
+    await restarted._task
+    assert restarted._report_reset_after == cutoff
+    assert not restarted.windows and restarted.model is None
+    await restarted.stop()

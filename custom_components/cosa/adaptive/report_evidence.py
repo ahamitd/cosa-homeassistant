@@ -21,7 +21,7 @@ REDACTED = '[redacted]'
 TIME_KEYS = frozenset(('time', 'timestamp', 'date', 'datetime', 'createdat', 'updatedat', 'ts'))
 TEMPERATURE_KEYS = frozenset((
     'temperature', 'roomtemperature', 'indoortemperature', 'outdoortemperature',
-    'placetemperature', 'targettemperature', 'settemperature', 'homeTemperature'.lower(),
+    'placetemperature', 'outsidetemperature', 'targettemperature', 'settemperature', 'homeTemperature'.lower(),
     'awaytemperature', 'sleeptemperature', 'customtemperature', 'indoor', 'outdoor', 'target',
 ))
 STATE_KEYS = frozenset(('combistateon', 'pairlost', 'combistate', 'heating', 'heatingstate', 'heatrequest', 'heatingrequest',
@@ -153,7 +153,7 @@ def report_evidence(report):
                 item['types'].add(kind(value))
             required['temperature'] += number(row.get('temperature'), 0, 50) is not None
             required['outdoor'] += any(number(row.get(key), -60, 60) is not None
-                                       for key in ('outdoorTemperature', 'placeTemperature'))
+                                       for key in ('outdoorTemperature', 'placeTemperature', 'outsideTemperature'))
             required['heat'] += type(row.get('combiStateOn')) is bool
         result['field_inventory'] = {key: {**item, 'types': sorted(item['types'])}
                                      for key, item in list(inventory.items())[:64]}

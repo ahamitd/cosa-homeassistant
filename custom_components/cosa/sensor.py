@@ -575,6 +575,7 @@ ADAPTIVE_SENSORS = {
     'adaptive_last_decision': (None, None),
     'adaptive_model_quality': (None, None),
     'adaptive_valid_samples': (None, None),
+    'adaptive_history_samples': (None, None),
     'adaptive_learning_days': ('d', SensorDeviceClass.DURATION),
     'adaptive_heat_loss': ('1/h', None),
     'adaptive_response_delay': ('min', SensorDeviceClass.DURATION),

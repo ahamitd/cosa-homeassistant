@@ -72,17 +72,22 @@ class AdaptiveStorage:
         self.store = Store(hass, 1, namespace(entry))
         self.reason = None
         self._pending = False
+        self.history_reset_after = 0.0
 
     async def load(self, now, retention):
         try:
             raw = await self.store.async_load()
+            cutoff = raw.get('history_reset_after', 0.0) if isinstance(raw, dict) else 0.0
+            if type(cutoff) not in (int, float) or not isfinite(cutoff) or not 0 <= cutoff <= now:
+                raise ValueError('history_cutoff_invalid')
+            self.history_reset_after = cutoff
             return await self.hass.async_add_executor_job(decode, raw, now, retention)
         except Exception:
             self.reason = 'storage_invalid'
             return [], [], []
 
     def payload(self, windows, events, predictions):
-        payload = {'schema': 1, 'windows': [asdict(row) for row in windows[-MAX_WINDOWS:]],
+        payload = {'schema': 1, 'history_reset_after': getattr(self, 'history_reset_after', 0.0), 'windows': [asdict(row) for row in windows[-MAX_WINDOWS:]],
                    'events': events[-1000:], 'predictions': predictions[-512:]}
         while len(json.dumps(payload, allow_nan=False).encode()) > MAX_BYTES and payload['windows']:
             payload['windows'] = payload['windows'][288:]

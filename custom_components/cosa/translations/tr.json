@@ -184,6 +184,9 @@
       },
       "adaptive_cycles_today": {
         "name": "Bugün gözlenen talep döngüleri"
+      },
+      "adaptive_history_samples": {
+        "name": "Raporlardan türetilen eğitim pencereleri"
       }
     },
     "binary_sensor": {

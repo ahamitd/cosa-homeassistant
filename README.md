@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b3 shadow beta
+## Adaptive heating — v1.1.0b4 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -293,18 +293,26 @@ states and report summaries are not silently accepted as trusted thermal trainin
 This is an opt-in prerelease for testing through Home Assistant; stable release and active control remain separate.
 
 
-### Historical report inspection (1.1.0b2)
+### Historical report bootstrap (1.1.0b4)
 
-HA diagnostics now include `reports_evidence`, derived only from the already-fetched
-Cosa report. It contains bounded row structure, timestamp candidate coverage and
-allowlisted thermal/state examples; unknown values and identifiers are redacted.
-This inspection does not import rows into training, guess period parameters, or
-use report summaries as measurements. The next verified report adapter will use
-real schema evidence. Existing live learning continues unchanged.
+While learning is enabled, the engine now reads the already-fetched sparse Cosa
+report and recognizes its observed `outsideTemperature` field. It reconstructs
+bounded five-minute training windows from actual room/weather/target and boiler
+events. Unknown gaps, conflicts, lost pairing and target changes are rejected.
 
+When enough physically plausible data exists, a report model can seed read-only
+predictions immediately. Diagnostics identify it as `cosa_report_provisional`;
+it is never control-ready. Historical calibration and event continuity remain
+uncertain. Retrospective fit errors on interpolated report windows do not prove
+prospective accuracy. A current live-regime model takes priority when available.
 
-In 1.1.0b3, `reports_evidence` also includes bounded field inventories,
-measurement counts and complete allowlisted rows for small reports. Boolean
-`combiStateOn` and `pairLost` fields are preserved. Interleaved events do not
-establish continuous heating by themselves; historical RC training stays blocked
-until outdoor observations, continuity and configuration provenance are verified.
+Live and reconstructed windows share a bounded local store, with live measurements
+winning UTC overlaps. Their unknown regimes are fitted separately. Reports are
+re-examined at most every 30 minutes, without any extra Cosa request. The default
+report currently observed covers about 24 hours; 30/60/90 day API parameters remain
+unverified. Retention settings govern local accumulation, not cloud query periods.
+
+The history sample sensor counts derived windows, not independent raw measurements.
+Resetting the model or changing known configuration prevents an old report from
+re-seeding the model across that cutoff. If the report is inadequate, live learning
+continues. No average, total runtime or current forecast replaces missing past data.
