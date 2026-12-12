@@ -21,3 +21,23 @@ def simulate(model, forecast, now, indoor, heat, minutes=120, target=None, q=Non
         if eta is None and target is not None and indoor >= target:
             eta = minute
     return values, eta
+
+
+def choose_baseline_predictions(model, values, indoor):
+    """For an unidentified heat-loss model, disclose per-horizon persistence fallbacks."""
+    basis = {minute: 'conditional_model' for minute in values}
+    if model.kind != 'rate_baseline':
+        return values, basis
+    result = dict(values)
+    for horizon in (15, 30, 60, 120):
+        if horizon not in values:
+            continue
+        metric = 30 if horizon == 15 else horizon
+        error = model.mae30 if metric == 30 else model.mae60 if metric == 60 else None
+        baseline = model.baseline30 if metric == 30 else model.baseline60 if metric == 60 else None
+        if error is None or baseline is None or error >= baseline:
+            result[horizon] = indoor
+            basis[horizon] = 'persistence_model_not_better'
+        else:
+            basis[horizon] = 'rate_model_15m_unvalidated' if horizon == 15 else 'conditional_rate_model'
+    return result, basis

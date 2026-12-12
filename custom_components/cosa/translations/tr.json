@@ -187,6 +187,13 @@
       },
       "adaptive_history_samples": {
         "name": "Raporlardan türetilen eğitim pencereleri"
+      },
+      "adaptive_model_kind": {
+        "name": "Adaptif model türü",
+        "state": {
+          "rc": "Isı kaybı modeli (RC)",
+          "rate_baseline": "Başlangıç hız modeli"
+        }
       }
     },
     "binary_sensor": {

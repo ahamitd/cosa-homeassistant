@@ -19,11 +19,11 @@ from .history import bootstrap
 from .normalize import normalize
 from .optimizer import preheat, mpc_preview
 from .recommendations import hysteresis_suggestion
-from .predictor import simulate
+from .predictor import simulate, choose_baseline_predictions
 from .safety import capabilities, control_blockers
 from .schedule import next_transition, parse_plan
 from .storage import AdaptiveStorage, MAX_WINDOWS
-from .thermal_model import advance
+from .thermal_model import advance, estimate_heat_state
 from .report_history import reconstruct, merge, fit_initial, is_report
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +51,7 @@ class AdaptiveEngine:
         self.history = {'reason': 'disabled', 'imported_windows': 0}
         self.recorder_history = {'reason': 'disabled', 'rows': 0}
         self.model_source = None
+        self.prediction_basis = {}
         self._last_report_import = 0
         self._report_reset_after = 0
         self._remove_listener = self._remove_stop = None
@@ -184,6 +185,8 @@ class AdaptiveEngine:
                 generation = self.gateway.generation
                 model, source = await self.hass.async_add_executor_job(fit_initial, list(self.windows), now)
                 if not self._closed and generation == self.gateway.generation:
+                    if model is not None and (self.model is None or self.model.tau != model.tau):
+                        self._q = estimate_heat_state(model, self.windows)
                     self.model = model
                     self.model_source = source
                     self.history['seed_fit'] = {
@@ -220,6 +223,7 @@ class AdaptiveEngine:
                         'adaptive_last_decision': 'model_not_ready',
                         'adaptive_model_quality': 'low'}
         self.plan = {}
+        self.prediction_basis = {}
         if self.forecast:
             self.metrics['adaptive_forecast_age'] = max(0., (now - self.forecast.received) / 60)
         local = datetime.fromtimestamp(now, ZoneInfo(self.hass.config.time_zone))
@@ -243,7 +247,8 @@ class AdaptiveEngine:
         ready = model.ready and prospective and not extrapolating
         self.metrics.update({'adaptive_status': 'ready' if ready else 'validating',
                              'adaptive_model_quality': 'medium' if ready else 'low',
-                             'adaptive_heat_loss': model.a,
+                             'adaptive_heat_loss': model.a if model.kind == 'rc' else None,
+                             'adaptive_model_kind': model.kind,
                              'adaptive_response_delay': model.tau * 60,
                              'adaptive_heating_rate': model.a * (sample.outdoor - sample.indoor) + model.b + model.c,
                              'adaptive_cooling_rate': model.a * (sample.outdoor - sample.indoor) + model.c,
@@ -252,16 +257,19 @@ class AdaptiveEngine:
         if extrapolating or (all(len(self.outcomes[h]) >= 20 for h in (30, 60)) and not prospective):
             self.metrics['adaptive_status'] = 'degraded'
         values, _ = simulate(model, self.forecast, now, sample.indoor, float(sample.heat), 120, q=self._q)
+        values, self.prediction_basis = choose_baseline_predictions(model, values, sample.indoor)
         for horizon in (15, 30, 60, 120):
             self.metrics[f'adaptive_prediction_{horizon}m'] = values.get(horizon)
         _, eta = simulate(model, self.forecast, now, sample.indoor, 1.0, 360, sample.target, self._q)
+        if model.kind == 'rate_baseline' and eta != 0:
+            eta = None
         self.metrics['adaptive_time_to_target'] = eta
         if self.entry.options.get('adaptive_hysteresis', False):
             self.recommendation = hysteresis_suggestion(sample, [row for row in self.windows[-2016:] if not is_report(row)], self.events, ready)
             self.metrics['adaptive_inertia'] = self.recommendation.get('observed_inertia')
             self.metrics['adaptive_hysteresis_suggestion'] = self.recommendation['reason']
         if now - self._last_prediction >= 300:
-            if self.entry.options.get('adaptive_early_stop', False) and sample.target is not None:
+            if self.entry.options.get('adaptive_early_stop', False) and sample.target is not None and model.kind == 'rc':
                 self.preview = mpc_preview(model, self.forecast, now, sample.indoor, sample.target,
                                            self.entry.options.get('adaptive_comfort_tolerance', .2),
                                            self.entry.options.get('adaptive_strategy', 'balanced'))
@@ -272,7 +280,7 @@ class AdaptiveEngine:
                                              'baseline': sample.indoor, 'horizon': horizon,
                                              'scenario_valid': True, 'evaluated': False})
         self.metrics['adaptive_last_decision'] = 'active_control_unavailable' if ready else 'model_not_ready'
-        if self.entry.options.get('adaptive_preheat', False):
+        if self.entry.options.get('adaptive_preheat', False) and model.kind == 'rc':
             plan = parse_plan(self.entry.options.get('adaptive_plan', ''))
             transition = next_transition(plan, now, self.hass.config.time_zone)
             if transition:
@@ -357,5 +365,6 @@ class AdaptiveEngine:
                 'prospective_counts': {str(h): len(rows) for h, rows in self.outcomes.items()},
                 'automatic_api_writes': 0, 'recommendation': self.recommendation,
                 'mpc_preview': self.preview, 'plan': self.plan,
+                'prediction_basis': self.prediction_basis,
                 'habit_suggestions': suggestions(self.events, self.hass.config.time_zone, time.time())
                 if self.entry.options.get('adaptive_habits') else []}

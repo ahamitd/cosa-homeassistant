@@ -187,6 +187,13 @@
       },
       "adaptive_history_samples": {
         "name": "Report-derived training windows"
+      },
+      "adaptive_model_kind": {
+        "name": "Adaptive model type",
+        "state": {
+          "rc": "Heat loss model (RC)",
+          "rate_baseline": "Initial rate model"
+        }
       }
     },
     "binary_sensor": {

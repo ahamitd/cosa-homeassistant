@@ -1,3 +1,11 @@
+## 1.1.0b5 — 2026-12-12 — bounded initial rate model
+
+- Solve the coupled box-constrained ridge problem explicitly instead of discarding every unconstrained fit with negative heat loss. Never flip coefficient signs.
+- Label a zero-loss boundary solution as an initial rate baseline; suppress an unidentified heat-loss value and keep it permanently ineligible for model readiness.
+- On the owner's observed report, retrospective 30-minute error improves slightly while 60-minute error does not. Rate-baseline horizons that fail their persistence benchmark use explicitly labeled persistence; 120-minute rate forecasts always use persistence.
+- Initialize inertia from observed request windows. A rate baseline does not produce weather-aware preheat/MPC plans or nonzero ETA claims.
+- Add a visible model-type entity and forecast basis attributes. Preserve existing samples and thermostat settings. Automatic writes remain structurally unavailable.
+
 ## 1.1.0b4 — 2026-12-12 — provisional report bootstrap
 
 - Recognize the actually observed `outsideTemperature` field in both diagnostics and historical reconstruction; fix the earlier zero outdoor counter.

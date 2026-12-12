@@ -55,3 +55,5 @@ class Model:
     outdoor_min: float = 0.0
     outdoor_max: float = 0.0
     ready: bool = False
+    kind: str = "rc"
+    constrained: bool = False

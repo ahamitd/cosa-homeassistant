@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b4 shadow beta
+## Adaptive heating — v1.1.0b5 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -316,3 +316,19 @@ The history sample sensor counts derived windows, not independent raw measuremen
 Resetting the model or changing known configuration prevents an old report from
 re-seeding the model across that cutoff. If the report is inadequate, live learning
 continues. No average, total runtime or current forecast replaces missing past data.
+
+
+### Initial rate model (1.1.0b5)
+
+The fitter now solves bounded ridge least squares with coupled coefficients. If
+heat loss lies on the zero boundary, the result is explicitly an **initial rate
+model**, not an identified RC house model. Its heat-loss sensor remains unknown,
+readiness stays false, and weather-aware preheat/MPC plans remain unavailable.
+A rate-baseline forecast uses persistence at horizons where its retrospective
+error does not beat persistence; forecast attributes disclose the basis. A
+15-minute rate forecast is unvalidated separately, and the 120-minute fallback
+is always persistence. No calibrated prediction intervals are claimed.
+
+The house-specific retrospective result is not a prospective accuracy guarantee.
+Model type, source and per-horizon basis are visible in HA. Existing live samples
+and ordinary Cosa control remain unchanged. No automatic device writes are enabled.

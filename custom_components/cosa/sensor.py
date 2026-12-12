@@ -574,6 +574,7 @@ ADAPTIVE_SENSORS = {
     'adaptive_status': (None, None),
     'adaptive_last_decision': (None, None),
     'adaptive_model_quality': (None, None),
+    'adaptive_model_kind': (None, None),
     'adaptive_valid_samples': (None, None),
     'adaptive_history_samples': (None, None),
     'adaptive_learning_days': ('d', SensorDeviceClass.DURATION),
@@ -604,11 +605,14 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
     def __init__(self, coordinator, entry, key):
         super().__init__(coordinator, entry, key)
         self._attr_native_unit_of_measurement, self._attr_device_class = ADAPTIVE_SENSORS[key]
-        if key not in ('adaptive_status', 'adaptive_time_to_target', 'adaptive_next_preheat'):
+        if key not in ('adaptive_status', 'adaptive_time_to_target', 'adaptive_next_preheat', 'adaptive_model_kind'):
             self._attr_entity_registry_enabled_default = False
         if key == 'adaptive_status':
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ['disabled', 'collecting', 'validating', 'ready', 'degraded', 'unavailable']
+        elif key == 'adaptive_model_kind':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['rc', 'rate_baseline']
         elif key == 'adaptive_model_quality':
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ['low', 'medium', 'high']
@@ -619,6 +623,12 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self._key == 'adaptive_model_kind':
+            return {'source': self.engine.model_source,
+                    'heat_loss_identified': self.engine.model is not None and self.engine.model.kind == 'rc' and not self.engine.model.constrained}
+        if self._key.startswith('adaptive_prediction_'):
+            horizon = int(self._key.removeprefix('adaptive_prediction_').removesuffix('m'))
+            return {'basis': self.engine.prediction_basis.get(horizon), 'scenario': 'current_request_continues'}
         if self._key == 'adaptive_last_decision':
             return {'control_allowed': False, 'scenario': 'current_request_continues',
                     'eta_scenario': 'continuous_heat', 'forecast_schema': 'unverified'}
