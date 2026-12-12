@@ -257,7 +257,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b1 shadow beta
+## Adaptive heating — v1.1.0b2 shadow beta
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
@@ -291,3 +291,13 @@ See [implementation status and device validation](docs/ADAPTIVE_HEATING_STATUS.m
 and [the full development specification](docs/ADAPTIVE_HEATING.md). Existing Recorder
 states and report summaries are not silently accepted as trusted thermal training.
 This is an opt-in prerelease for testing through Home Assistant; stable release and active control remain separate.
+
+
+### Historical report inspection (1.1.0b2)
+
+HA diagnostics now include `reports_evidence`, derived only from the already-fetched
+Cosa report. It contains bounded row structure, timestamp candidate coverage and
+allowlisted thermal/state examples; unknown values and identifiers are redacted.
+This inspection does not import rows into training, guess period parameters, or
+use report summaries as measurements. The next verified report adapter will use
+real schema evidence. Existing live learning continues unchanged.

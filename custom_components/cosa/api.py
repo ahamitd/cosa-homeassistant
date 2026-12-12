@@ -301,7 +301,7 @@ class CosaAPI:
             return False
 
     async def get_reports(self, endpoint_id: str, token: Optional[str] = None) -> dict[str, Any]:
-        """Rapor verilerini al (son 24 saat)."""
+        """Read the default report; its actual time range is not verified."""
         from .const import ENDPOINT_GET_REPORTS
         session = await self._get_session()
         url = f"{API_BASE_URL}{ENDPOINT_GET_REPORTS}"

@@ -1,3 +1,10 @@
+## 1.1.0b2 — 2026-12-12 — report schema inspection
+
+- Added bounded, allowlisted report evidence to HA diagnostics from the existing coordinator response; no extra API calls or control commands.
+- Reports row structure, named timestamp candidate coverage and a small redacted sample. Unknown values and identifiers remain redacted.
+- Removed the unverified claim that the default report is necessarily the last 24 hours.
+- Historical training remains blocked until actual report field/time/heat semantics are verified. Existing live learning and stored samples are preserved.
+
 ## 1.1.0b1 — 2026-12-12 — read-only shadow beta
 
 - Added opt-in local thermal learning, hourly Cosa forecast simulation, conditional ETA and local comfort-plan suggestions.

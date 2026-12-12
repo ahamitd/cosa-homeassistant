@@ -244,3 +244,21 @@ async def test_reset_off_removes_only_local_model(context):
     assert (await engine.storage.load(now, 90))[0] == []
     assert coordinator.data['endpoint']['homeTemperature'] == 24
     await engine.stop()
+
+
+async def test_diagnostics_inspects_cached_reports_without_network_or_collection(context):
+    from custom_components.cosa.diagnostics import async_get_config_entry_diagnostics
+    hass, entry, coordinator = context
+    coordinator.adaptive = AdaptiveEngine(hass, entry, coordinator)
+    coordinator.api = MagicMock()
+    coordinator.data['reports'] = {'data': [{'timestamp': 1797033600, 'temperature': 22,
+                                            'combiState': 'on', 'token': 'private-token'}]}
+    hass.data['cosa'] = {entry.entry_id: {'coordinator': coordinator}}
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert result['mode'] == 'off'
+    assert result['reports_evidence']['row_count'] == 1
+    assert not result['reports_evidence']['training_imported']
+    assert 'private-token' not in json.dumps(result)
+    assert coordinator.data['reports']['data'][0]['token'] == 'private-token'
+    assert not coordinator.api.mock_calls
+    assert not coordinator.adaptive.windows
