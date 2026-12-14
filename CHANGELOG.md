@@ -1,3 +1,10 @@
+## 1.1.0b9 — Learning pilot
+
+- Compare the model against unchanged temperature separately at 30 and 60 minutes. Keep evaluating unpublished candidates so forecasts can recover.
+- Show observed comfort coverage, localized decisions and the current forecast source. Suppress unverified timing suggestions.
+- Avoid training on earlier device settings after restart. Treat profile, mode and target changes as scenario changes.
+- [Türkçe katılım ve geri bildirim rehberi](docs/RELEASE_NOTES_1.1.0b9.md)
+
 ## 1.1.0b8 — Comfort and heating request
 
 - Pair measured time in the target band with request minutes on the same observed intervals. Retain 24 hours of aggregates across restart.

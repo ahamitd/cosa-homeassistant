@@ -26,7 +26,7 @@ from .safety import capabilities, control_blockers, ReturnObserver
 from .schedule import next_transition, parse_plan
 from .storage import AdaptiveStorage, MAX_WINDOWS
 from .thermal_model import advance, estimate_heat_state
-from .validation import family, summarize, MAX_RECORDS, MAX_AGE
+from .validation import family, summarize, MAX_RECORDS, MAX_AGE, LIMITS, MIN_MATCHES
 from .report_history import reconstruct, merge, fit_initial, is_report
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,6 +72,7 @@ class AdaptiveEngine:
         self.manual_sequence = 0
         self._q = 0.0
         self._segment = 0
+        self._loaded_regime = None
         self._persisted_key = None
         self._cached_payload = {"schema": 1, "windows": [], "events": [], "predictions": []}
 
@@ -83,6 +84,8 @@ class AdaptiveEngine:
         self.validation_records = self.storage.validation_records
         self._report_reset_after = self.storage.history_reset_after
         live = [row for row in self.windows if not is_report(row)]
+        if live:
+            self._loaded_regime = live[-1].regime[:5]
         if live and len(live[-1].regime) == 6:
             self._segment = live[-1].regime[-1]
         self.metrics['adaptive_status'] = 'collecting'
@@ -102,6 +105,8 @@ class AdaptiveEngine:
         if self._closed or self.mode == 'off':
             return
         if not self.coordinator.last_update_success:
+            self.validation_summary = {}
+            self.prediction_basis = {}
             self.metrics = {'adaptive_status': 'unavailable', 'adaptive_last_decision': 'data_unavailable'}
             self.plan = {}
             self.preview = self.comparison = self.coasting = None
@@ -124,12 +129,14 @@ class AdaptiveEngine:
             self._forecast_rows = [dict(row) if isinstance(row, dict) else row for row in rows[:192]] if isinstance(rows, list) else None
         previous = self.sample
         sample = normalize(data, now, self.forecast)
-        if previous and sample.regime != previous.regime[:5]:
+        last_regime = previous.regime[:5] if previous else self._loaded_regime
+        changed = last_regime is not None and sample.regime != last_regime
+        if changed:
             self._segment = now
         sample = replace(sample, regime=sample.regime + (self._segment,))
         self.sample = sample
         self.return_observer.observe(sample, data.get("endpoint") or {})
-        if previous and sample.regime != previous.regime:
+        if changed:
             self._q = 0.
             self.model = None
             self.model_source = None
@@ -162,7 +169,8 @@ class AdaptiveEngine:
                 continue
             if not sample.usable or (previous and now - previous.timestamp > 45):
                 prediction['continuity'] = False
-            if previous and previous.heat != sample.heat:
+            if previous and (previous.heat, previous.mode, previous.profile, previous.target) != (
+                    sample.heat, sample.mode, sample.profile, sample.target):
                 prediction['scenario_valid'] = False
             difference = now - prediction['due']
             if difference > 45:
@@ -213,10 +221,12 @@ class AdaptiveEngine:
             if self.windows and now - self._last_fit >= 3600:
                 self._last_fit = now
                 generation = self.gateway.generation
-                model, source = await self.hass.async_add_executor_job(fit_initial, list(self.windows), now)
+                # Until a new bin closes, the last live row can still be from the old settings.
+                eligible = [row for row in self.windows if is_report(row) or row.regime == self.sample.regime]
+                model, source = await self.hass.async_add_executor_job(fit_initial, eligible, now)
                 if not self._closed and generation == self.gateway.generation:
                     if model is not None and (self.model is None or self.model.tau != model.tau):
-                        self._q = estimate_heat_state(model, self.windows)
+                        self._q = estimate_heat_state(model, eligible)
                     self.model = model
                     self.model_source = source
                     self.history['seed_fit'] = {
@@ -259,6 +269,7 @@ class AdaptiveEngine:
         self.prediction_basis = {}
         self.validation_summary = {}
         report = self.comfort.report(now)
+        self.metrics['adaptive_observed_24h'] = report['observed_minutes']
         self.metrics['adaptive_comfort_24h'] = report['in_band_percent']
         self.metrics['adaptive_request_24h'] = report['request_minutes']
         if self.forecast:
@@ -281,11 +292,15 @@ class AdaptiveEngine:
             self.validation_records, family(sample, model, self.model_source), now)
         for horizon in (30, 60):
             self.metrics[f'adaptive_validation_samples_{horizon}m'] = self.validation_summary[horizon]['samples']
-        prospective = all(len(self.outcomes[h]) >= 20 and mean(e for e, _ in self.outcomes[h]) <= limit
+        weak = [h for h, s in self.validation_summary.items()
+                if s['comparison'] == 'persistence']
+        recent_ok = all(s['comparison'] == 'model' and s['comparison_mae'] <= LIMITS[h]
+                        for h, s in self.validation_summary.items())
+        prospective = all(len(self.outcomes[h]) >= MIN_MATCHES and mean(e for e, _ in self.outcomes[h]) <= limit
                           and mean(e for e, _ in self.outcomes[h]) < mean(b for _, b in self.outcomes[h])
-                          for h, limit in ((30, .2), (60, .3)))
+                          for h, limit in LIMITS.items())
         extrapolating = not model.outdoor_min <= sample.outdoor <= model.outdoor_max
-        ready = model.ready and prospective and not extrapolating
+        ready = model.ready and prospective and recent_ok and not extrapolating
         self.metrics.update({'adaptive_status': 'ready' if ready else 'validating',
                              'adaptive_model_quality': 'medium' if ready else 'low',
                              'adaptive_heat_loss': model.a if model.kind == 'rc' else None,
@@ -295,15 +310,18 @@ class AdaptiveEngine:
                              'adaptive_cooling_rate': model.a * (sample.outdoor - sample.indoor) + model.c,
                              'adaptive_mae_30m': self.validation_summary[30]['mae'],
                              'adaptive_mae_60m': self.validation_summary[60]['mae']})
-        if extrapolating or (all(len(self.outcomes[h]) >= 20 for h in (30, 60)) and not prospective):
+        if (extrapolating or weak or any(s['comparison_samples'] >= MIN_MATCHES
+                                        and s['comparison_mae'] > LIMITS[h]
+                                        for h, s in self.validation_summary.items())
+                or (all(len(self.outcomes[h]) >= MIN_MATCHES for h in LIMITS) and not prospective)):
             self.metrics['adaptive_status'] = 'degraded'
         values, _ = simulate(model, self.forecast, now, sample.indoor, float(sample.heat), 120, q=self._q)
         candidates = values.copy()
-        values, self.prediction_basis = choose_baseline_predictions(model, values, sample.indoor)
+        values, self.prediction_basis = choose_baseline_predictions(model, values, sample.indoor, self.validation_summary)
         for horizon in (15, 30, 60, 120):
             self.metrics[f'adaptive_prediction_{horizon}m'] = values.get(horizon)
         _, eta = simulate(model, self.forecast, now, sample.indoor, 1.0, 360, sample.target, self._q)
-        if model.kind == 'rate_baseline' and eta != 0:
+        if (model.kind == 'rate_baseline' or self.metrics['adaptive_status'] == 'degraded') and eta != 0:
             eta = None
         self.metrics['adaptive_time_to_target'] = eta
         if self.entry.options.get('adaptive_hysteresis', False):
@@ -313,7 +331,7 @@ class AdaptiveEngine:
         tolerance = self.entry.options.get('adaptive_comfort_tolerance', .2)
         early = self.entry.options.get('adaptive_early_stop', False)
         self.comparison = compare(model, self.forecast, now, sample, self._q, tolerance)
-        if early and sample.target is not None and model.kind == 'rc':
+        if early and ready and sample.target is not None and model.kind == 'rc':
             self.preview = mpc_preview(model, self.forecast, now, sample.indoor, sample.target,
                                        tolerance, self.entry.options.get('adaptive_strategy', 'balanced'), self._q)
             if self.preview is None:
@@ -340,13 +358,19 @@ class AdaptiveEngine:
                     self.coasting = coast(model, self.forecast, now, sample, self._q, comfort, target, tolerance)
                     if self.coasting:
                         self.metrics['adaptive_coast_start'] = datetime.fromtimestamp(self.coasting['stop'], timezone.utc)
-                if target is not None and anticipate:
+                if target is not None and anticipate and ready:
                     self.plan = preheat(model, self.forecast, now, sample.indoor, sample.target,
                                         comfort, target, self.entry.options.get('adaptive_max_preheat', 180), self._q, tolerance)
                     self.metrics['adaptive_next_comfort'] = datetime.fromtimestamp(comfort, timezone.utc)
                     if 'start' in self.plan:
                         self.metrics['adaptive_next_preheat'] = datetime.fromtimestamp(self.plan['start'], timezone.utc)
                     self.metrics['adaptive_last_decision'] = self.plan['reason']
+        if weak:
+            self.metrics['adaptive_last_decision'] = 'fallback_both' if len(weak) == 2 else f'fallback_{weak[0]}'
+        elif self.metrics['adaptive_status'] == 'degraded':
+            self.metrics['adaptive_last_decision'] = 'outside_range' if extrapolating else 'forecast_error'
+        if self.storage.reason:
+            self.metrics['adaptive_last_decision'] = self.storage.reason
         self.metrics['adaptive_habit_suggestion'] = len(suggestions(self.events, self.hass.config.time_zone, now)) if self.entry.options.get('adaptive_habits') else None
 
     def manual_requested(self):
@@ -393,6 +417,7 @@ class AdaptiveEngine:
         self._q = 0.
         self.collector.reset()
         self._last_fit = 0
+        self._loaded_regime = None
         self._report_reset_after = time.time()
         self.storage.history_reset_after = self._report_reset_after
         self._last_report_import = 0

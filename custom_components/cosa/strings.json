@@ -112,7 +112,26 @@
         }
       },
       "adaptive_last_decision": {
-        "name": "Adaptive decision"
+        "name": "Adaptive decision",
+        "state": {
+          "disabled": "Learning off",
+          "data_unavailable": "Waiting for valid readings",
+          "analysis_failed": "Analysis failed",
+          "storage_invalid": "Local data unavailable",
+          "model_not_ready": "Validating model",
+          "active_control_unavailable": "Learning only",
+          "fallback_both": "Current temperature used for 30 and 60 min",
+          "fallback_30": "Current temperature used for 30 min",
+          "fallback_60": "Current temperature used for 60 min",
+          "outside_range": "Outdoor temperature outside training range",
+          "forecast_error": "Forecast error too high",
+          "target_already_reached": "Target reached",
+          "outside_planning_horizon": "Outside planning horizon",
+          "no_upward_transition": "No target increase scheduled",
+          "forecast_unavailable": "Waiting for weather forecast",
+          "shadow_preheat": "Preheat suggestion available",
+          "unreachable_within_limit": "No plan within limits"
+        }
       },
       "adaptive_model_quality": {
         "name": "Model quality",
@@ -160,6 +179,9 @@
       },
       "adaptive_mae_60m": {
         "name": "Prospective MAE 60 min"
+      },
+      "adaptive_observed_24h": {
+        "name": "Observed comfort coverage (24 h)"
       },
       "adaptive_comfort_24h": {
         "name": "Time in comfort band (24 h)"

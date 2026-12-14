@@ -15,16 +15,21 @@ def summary(engine):
                 and isfinite(v) and abs(v) < 1_000_000 else None for key in keys}
 
     model = engine.model
-    result = {'schema': 1, 'version': '1.1.0b8',
+    result = {'schema': 1, 'version': '1.1.0b9',
               'model': model.kind if model and model.kind in ('rc', 'rate_baseline') else None,
               'comfort_24h': engine.comfort.report(time.time()),
               'model_days': model.days if model else None, 'cycles': model.cycles if model else None}
     result.update(numeric(engine.metrics, ('adaptive_valid_samples', 'adaptive_history_samples')))
     for horizon in (30, 60):
         result[f'{horizon}min'] = numeric(engine.validation_summary.get(horizon, {}), (
+            'comparison_samples', 'comparison_mae', 'comparison_persistence_mae',
             'samples', 'candidate_samples', 'fallback_samples', 'scenario_matched_samples',
             'scenario_changed_samples', 'mae', 'bias', 'p90_absolute_error', 'persistence_mae',
             'candidate_mae', 'candidate_persistence_mae', 'conditional_mae', 'conditional_persistence_mae'))
+        basis = engine.prediction_basis.get(horizon)
+        result[f'{horizon}min']['source'] = (
+            'persistence' if basis == 'persistence_model_not_better' else
+            'model' if basis in ('conditional_rate_model', 'conditional_model') else 'unavailable')
     return result
 
 

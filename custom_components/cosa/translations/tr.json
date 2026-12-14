@@ -112,7 +112,26 @@
         }
       },
       "adaptive_last_decision": {
-        "name": "Adaptif karar"
+        "name": "Adaptif karar",
+        "state": {
+          "disabled": "Öğrenme kapalı",
+          "data_unavailable": "Geçerli ölçüm bekleniyor",
+          "analysis_failed": "Analiz tamamlanamadı",
+          "storage_invalid": "Yerel kayıt okunamadı",
+          "model_not_ready": "Model doğrulanıyor",
+          "active_control_unavailable": "Yalnız öğrenme açık",
+          "fallback_both": "30 ve 60 dk için mevcut sıcaklık kullanılıyor",
+          "fallback_30": "30 dk için mevcut sıcaklık kullanılıyor",
+          "fallback_60": "60 dk için mevcut sıcaklık kullanılıyor",
+          "outside_range": "Dış sıcaklık öğrenilen aralığın dışında",
+          "forecast_error": "Tahmin hatası yüksek",
+          "target_already_reached": "Hedefe ulaşıldı",
+          "outside_planning_horizon": "Plan saati henüz uzak veya çok yakın",
+          "no_upward_transition": "Daha yüksek hedef planlanmamış",
+          "forecast_unavailable": "Hava tahmini bekleniyor",
+          "shadow_preheat": "Ön ısıtma önerisi hazır",
+          "unreachable_within_limit": "Sınırlar içinde uygun plan bulunamadı"
+        }
       },
       "adaptive_model_quality": {
         "name": "Model kalitesi",
@@ -156,10 +175,13 @@
         "name": "120 dakika sonraki sıcaklık tahmini"
       },
       "adaptive_mae_30m": {
-        "name": "30 dakika ileri MAE"
+        "name": "30 dakikalık ortalama mutlak hata"
       },
       "adaptive_mae_60m": {
-        "name": "60 dakika ileri MAE"
+        "name": "60 dakikalık ortalama mutlak hata"
+      },
+      "adaptive_observed_24h": {
+        "name": "Konfor için gözlenen süre (24 saat)"
       },
       "adaptive_comfort_24h": {
         "name": "Konfor aralığında geçen süre (24 saat)"

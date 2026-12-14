@@ -8,6 +8,9 @@ from math import ceil, isfinite
 from statistics import mean
 
 MAX_RECORDS = 400
+MIN_MATCHES = 20
+COMPARISON_SIZE = 40
+LIMITS = {30: .2, 60: .3}
 MAX_AGE = 7 * 86400
 BASES = {'conditional_model', 'conditional_rate_model', 'rate_model_15m_unvalidated',
          'persistence_model_not_better'}
@@ -65,9 +68,22 @@ def summarize(records, identity, now):
                    and r['basis'] in ('conditional_model', 'conditional_rate_model')]
         outcomes[horizon] = [(abs(r['error']), r['baseline_error']) for r in matched]
         candidates = [r for r in rows if r['scenario_matched'] and 'candidate_error' in r]
+        # Older records contain the raw forecast only when it was actually published.
+        # Do not treat an old persistence forecast as model evidence.
+        pairs = [(abs(r.get('candidate_error', r['error'])), r['baseline_error'])
+                 for r in sorted(rows, key=lambda r: r['issued'])
+                 if r['scenario_matched'] and ('candidate_error' in r or
+                    r['basis'] in ('conditional_model', 'conditional_rate_model'))][-COMPARISON_SIZE:]
+        recent_mae = mean(e for e, _ in pairs) if pairs else None
+        recent_baseline = mean(b for _, b in pairs) if pairs else None
+        comparison = 'collecting'
+        if len(pairs) >= MIN_MATCHES:
+            comparison = 'model' if recent_mae < recent_baseline else 'persistence'
         errors = sorted(abs(r['error']) for r in rows)
         summaries[horizon] = {
             'samples': len(rows),
+            'comparison_samples': len(pairs), 'comparison_mae': recent_mae,
+            'comparison_persistence_mae': recent_baseline, 'comparison': comparison,
             'candidate_samples': len(candidates),
             'candidate_mae': mean(abs(r['candidate_error']) for r in candidates) if candidates else None,
             'candidate_persistence_mae': mean(r['baseline_error'] for r in candidates) if candidates else None,

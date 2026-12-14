@@ -592,6 +592,7 @@ ADAPTIVE_SENSORS = {
     'adaptive_mae_60m': ('°C', None),
     'adaptive_validation_samples_30m': (None, None),
     'adaptive_validation_samples_60m': (None, None),
+    'adaptive_observed_24h': ('min', SensorDeviceClass.DURATION),
     'adaptive_comfort_24h': ('%', None),
     'adaptive_request_24h': ('min', SensorDeviceClass.DURATION),
     'adaptive_coast_start': (None, SensorDeviceClass.TIMESTAMP),
@@ -616,6 +617,9 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
         if key == 'adaptive_status':
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ['disabled', 'collecting', 'validating', 'ready', 'degraded', 'unavailable']
+        elif key == 'adaptive_last_decision':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['disabled', 'data_unavailable', 'analysis_failed', 'storage_invalid', 'model_not_ready', 'active_control_unavailable', 'fallback_both', 'fallback_30', 'fallback_60', 'outside_range', 'forecast_error', 'target_already_reached', 'outside_planning_horizon', 'no_upward_transition', 'forecast_unavailable', 'shadow_preheat', 'unreachable_within_limit']
         elif key == 'adaptive_model_kind':
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = ['rc', 'rate_baseline']
@@ -637,7 +641,7 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
         if self._key.startswith(('adaptive_mae_', 'adaptive_validation_samples_')):
             horizon = 30 if self._key.endswith('30m') else 60
             return self.engine.validation_summary.get(horizon, {'samples': 0, 'reason': 'waiting_for_future_observations'})
-        if self._key in ('adaptive_comfort_24h', 'adaptive_request_24h'):
+        if self._key in ('adaptive_comfort_24h', 'adaptive_request_24h', 'adaptive_observed_24h'):
             return self.engine.comfort.report(time.time())
         if self._key == 'adaptive_coast_start':
             return self.engine.coasting or {'control_allowed': False}
@@ -646,8 +650,12 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
                     'heat_loss_identified': self.engine.model is not None and self.engine.model.kind == 'rc' and not self.engine.model.constrained}
         if self._key.startswith('adaptive_prediction_'):
             horizon = int(self._key.removeprefix('adaptive_prediction_').removesuffix('m'))
-            return {'basis': self.engine.prediction_basis.get(horizon), 'scenario': 'current_request_continues'}
+            basis = self.engine.prediction_basis.get(horizon)
+            return {'basis': basis, 'scenario': 'constant_temperature' if basis == 'persistence_model_not_better'
+                    else 'current_request_continues' if basis else None,
+                    'comparison': self.engine.validation_summary.get(horizon, {}).get('comparison', 'not_evaluated')}
         if self._key == 'adaptive_last_decision':
-            return {'control_allowed': False, 'scenario': 'current_request_continues',
+            return {'control_allowed': False, 'basis_30m': self.engine.prediction_basis.get(30),
+                    'basis_60m': self.engine.prediction_basis.get(60),
                     'eta_scenario': 'continuous_heat', 'forecast_schema': 'unverified'}
         return None

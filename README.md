@@ -8,7 +8,9 @@
   <img src="custom_components/cosa/icon.png" alt="COSA Logo" width="128">
 </p>
 
-COSA akıllı termostatınızı Home Assistant üzerinden tam kontrol edin! Bu entegrasyon, COSA mobil uygulamasındaki tüm özellikleri Home Assistant'a taşır.
+COSA akıllı termostatınızı Home Assistant üzerinden izleyin ve yönetin.
+
+**[v1.1.0b9 beta katılım rehberi](docs/RELEASE_NOTES_1.1.0b9.md)** · Adaptif öğrenme isteğe bağlıdır. Pilot sırasında yalnızca öğrenmeyi açın. Beta özeti otomatik gönderilmez.
 
 ---
 
@@ -49,12 +51,13 @@ COSA akıllı termostatınızı Home Assistant üzerinden tam kontrol edin! Bu e
 
 ## 🚀 Servisler (Services)
 
-Entegrasyon, gelişmiş kontroller ve otomasyonlar için aşağıdaki servisleri sunar:
+Beta özeti yalnızca seçili kurulumun yerel istatistiklerini döndürür. Diğer Cosa servisleri birden çok kurulumda tüm yüklü Cosa cihazlarına komut gönderebilir.
 
 | Servis | Açıklama | Parametreler |
 |--------|----------|--------------|
-| `cosa.set_turbo` | Süreli ısıtma (Turbo) veya havalandırma modunu başlatır | `duration` (1-180 dk), `temperature` (5-35°C), `mode` (turbo/ventilation) |
-| `cosa.set_ventilation` | Belirlenen süre boyunca havalandırma modunu etkinleştirir | `duration` (1-180 dk) |
+| `cosa.beta_summary` | Gönüllü beta özeti | Birden fazla kurulumda `config_entry_id` |
+| `cosa.set_turbo` | Süreli ısıtma başlatır. Hedef sıcaklık parametresi yoktur. | `duration` (arayüzde 5–180 dk) |
+| `cosa.set_ventilation` | Belirlenen süre boyunca havalandırma modunu etkinleştirir | `duration` (arayüzde 5–180 dk) |
 | `cosa.cancel_timer` | Aktif süreli modu iptal eder ve önceki çalışma moduna döner | - |
 | `cosa.set_combi_range` | Kombinin çalışma ve durma histerezis eşiklerini ayarlar | `work_range` (0.0-2.0°C), `stop_range` (0.0-2.0°C) |
 | `cosa.set_schedule` | Termostatı haftalık program/takvim moduna geçirir | - |
@@ -257,7 +260,7 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b8 shadow beta
+## Adaptive heating — v1.1.0b9 shadow beta
 
 [TR · Konfor, ısıtma talebi ve gönüllü beta özeti](docs/RELEASE_NOTES_1.1.0b8.md)
 
