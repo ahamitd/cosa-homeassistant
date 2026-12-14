@@ -257,7 +257,9 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b6 shadow beta
+## Adaptive heating — v1.1.0b7 shadow beta
+
+[TR · Ön ısıtma, erken durdurma, PID karşılaştırması ve doğrulama](docs/RELEASE_NOTES_1.1.0b7.md)
 
 Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
 conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,

@@ -161,6 +161,9 @@
       "adaptive_mae_60m": {
         "name": "60 dakika ileri MAE"
       },
+      "adaptive_coast_start": {
+        "name": "Önerilen erken durdurma zamanı"
+      },
       "adaptive_next_preheat": {
         "name": "Önerilen ön ısıtma başlangıcı"
       },

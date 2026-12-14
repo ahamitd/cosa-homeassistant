@@ -32,6 +32,9 @@ def normalize(data, now, forecast):
     connected = connected if type(connected) is bool else None
     # These strings are candidate schemas only; binary/other states stay unknown.
     window = endpoint.get('openWindowState')
+    # Suppress learning on a possible opening. False alone cannot prove closure.
+    if window is True:
+        window = 'open'
     window = window if window in ('open', 'closed') else 'unknown'
     state = endpoint.get('combiState')
     heat = {'on': True, 'off': False}.get(state) if isinstance(state, str) else None

@@ -591,6 +591,7 @@ ADAPTIVE_SENSORS = {
     'adaptive_mae_60m': ('°C', None),
     'adaptive_validation_samples_30m': (None, None),
     'adaptive_validation_samples_60m': (None, None),
+    'adaptive_coast_start': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_next_preheat': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_next_comfort': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_habit_suggestion': (None, None),
@@ -633,8 +634,10 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
         if self._key.startswith(('adaptive_mae_', 'adaptive_validation_samples_')):
             horizon = 30 if self._key.endswith('30m') else 60
             return self.engine.validation_summary.get(horizon, {'samples': 0, 'reason': 'waiting_for_future_observations'})
+        if self._key == 'adaptive_coast_start':
+            return self.engine.coasting or {'control_allowed': False}
         if self._key == 'adaptive_model_kind':
-            return {'source': self.engine.model_source,
+            return {'source': self.engine.model_source, 'regulation_preview': self.engine.comparison,
                     'heat_loss_identified': self.engine.model is not None and self.engine.model.kind == 'rc' and not self.engine.model.constrained}
         if self._key.startswith('adaptive_prediction_'):
             horizon = int(self._key.removeprefix('adaptive_prediction_').removesuffix('m'))

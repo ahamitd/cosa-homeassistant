@@ -161,6 +161,9 @@
       "adaptive_mae_60m": {
         "name": "Prospective MAE 60 min"
       },
+      "adaptive_coast_start": {
+        "name": "Suggested early stop time"
+      },
       "adaptive_next_preheat": {
         "name": "Suggested preheat start"
       },

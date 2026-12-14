@@ -28,7 +28,9 @@ def decode_records(raw, now):
         raise ValueError('validation_size_invalid')
     result = []
     for row in raw:
-        if not isinstance(row, dict) or set(row) != FIELDS:
+        if not isinstance(row, dict) or set(row) not in (FIELDS, FIELDS | {'candidate_error'}):
+            raise ValueError('validation_record_invalid')
+        if 'candidate_error' in row and not valid_number(row['candidate_error'], -100, 100):
             raise ValueError('validation_record_invalid')
         identity, coefficients = row['family'], row['coefficients']
         if (row['horizon'] not in (30, 60) or type(row['horizon']) is not int
@@ -62,9 +64,14 @@ def summarize(records, identity, now):
         matched = [r for r in rows if r['scenario_matched']
                    and r['basis'] in ('conditional_model', 'conditional_rate_model')]
         outcomes[horizon] = [(abs(r['error']), r['baseline_error']) for r in matched]
+        candidates = [r for r in rows if r['scenario_matched'] and 'candidate_error' in r]
         errors = sorted(abs(r['error']) for r in rows)
         summaries[horizon] = {
-            'samples': len(rows), 'scenario_matched_samples': len(matched),
+            'samples': len(rows),
+            'candidate_samples': len(candidates),
+            'candidate_mae': mean(abs(r['candidate_error']) for r in candidates) if candidates else None,
+            'candidate_persistence_mae': mean(r['baseline_error'] for r in candidates) if candidates else None,
+            'fallback_samples': sum(r['basis'] == 'persistence_model_not_better' for r in rows), 'scenario_matched_samples': len(matched),
             'scenario_changed_samples': sum(not r['scenario_matched'] for r in rows),
             'mae': mean(errors) if rows else None,
             'bias': mean(r['error'] for r in rows) if rows else None,
