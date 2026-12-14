@@ -8,7 +8,9 @@
   <img src="custom_components/cosa/icon.png" alt="COSA Logo" width="128">
 </p>
 
-COSA akıllı termostatınızı Home Assistant üzerinden tam kontrol edin! Bu entegrasyon, COSA mobil uygulamasındaki tüm özellikleri Home Assistant'a taşır.
+COSA akıllı termostatınızı Home Assistant üzerinden izleyin ve yönetin.
+
+**[v1.1.0b9 beta katılım rehberi](docs/RELEASE_NOTES_1.1.0b9.md)** · Adaptif öğrenme isteğe bağlıdır. Pilot sırasında yalnızca öğrenmeyi açın. Beta özeti otomatik gönderilmez.
 
 ---
 
@@ -49,12 +51,13 @@ COSA akıllı termostatınızı Home Assistant üzerinden tam kontrol edin! Bu e
 
 ## 🚀 Servisler (Services)
 
-Entegrasyon, gelişmiş kontroller ve otomasyonlar için aşağıdaki servisleri sunar:
+Beta özeti yalnızca seçili kurulumun yerel istatistiklerini döndürür. Diğer Cosa servisleri birden çok kurulumda tüm yüklü Cosa cihazlarına komut gönderebilir.
 
 | Servis | Açıklama | Parametreler |
 |--------|----------|--------------|
-| `cosa.set_turbo` | Süreli ısıtma (Turbo) veya havalandırma modunu başlatır | `duration` (1-180 dk), `temperature` (5-35°C), `mode` (turbo/ventilation) |
-| `cosa.set_ventilation` | Belirlenen süre boyunca havalandırma modunu etkinleştirir | `duration` (1-180 dk) |
+| `cosa.beta_summary` | Gönüllü beta özeti | Birden fazla kurulumda `config_entry_id` |
+| `cosa.set_turbo` | Süreli ısıtma başlatır. Hedef sıcaklık parametresi yoktur. | `duration` (arayüzde 5–180 dk) |
+| `cosa.set_ventilation` | Belirlenen süre boyunca havalandırma modunu etkinleştirir | `duration` (arayüzde 5–180 dk) |
 | `cosa.cancel_timer` | Aktif süreli modu iptal eder ve önceki çalışma moduna döner | - |
 | `cosa.set_combi_range` | Kombinin çalışma ve durma histerezis eşiklerini ayarlar | `work_range` (0.0-2.0°C), `stop_range` (0.0-2.0°C) |
 | `cosa.set_schedule` | Termostatı haftalık program/takvim moduna geçirir | - |
@@ -256,3 +259,113 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 * **Katkıda Bulunan:** [@bselcuk](https://github.com/bselcuk)
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
+
+## Adaptive heating — v1.1.0b9 shadow beta
+
+[TR · Konfor, ısıtma talebi ve gönüllü beta özeti](docs/RELEASE_NOTES_1.1.0b8.md)
+
+[TR · Ön ısıtma, erken durdurma, PID karşılaştırması ve doğrulama](docs/RELEASE_NOTES_1.1.0b7.md)
+
+Adaptive heating is **off by default**. This branch adds local Cosa-only learning,
+conditional forecasts/ETA, a user-approved local comfort plan, preheat suggestions,
+hysteresis recommendations and MPC previews. It sends **zero automatic Cosa writes**.
+Active control requires firmware/rollback verification and is unavailable here.
+
+In the COSA integration options select `learning`, then enable only the desired
+suggestions. No new sensor, weather provider, API key or learning server is needed.
+An example local plan (0=Monday) is:
+
+```text
+0 07:00 home
+0 23:00 sleep
+1 07:00 home
+1 23:00 sleep
+```
+
+Times use HA's configured timezone. Profiles are `home`, `sleep`, `away`, `custom`.
+Saving this plan approves a local preview; it does not write Cosa's weekly program.
+Forecasts assume the current heating request continues; ETA assumes continuous heat.
+Unknown data produces unknown results. Heat-request hours are not gas/kWh savings.
+
+Türkçe: Adaptif ısıtma varsayılan kapalıdır. Entegrasyon seçeneklerinden `learning`
+ile yalnız öğrenme açılır; ön ısıtma, histerezis ve erken kapatma çıktıları öneridir.
+Cihaz üzerinde doğrulanmış güvenli geçici hedef ve geri dönüş mekanizması olmadan
+aktif kontrol açılmaz. Yerel plan Cosa haftalık programını değiştirmez. Modeli silmek
+isterseniz seçeneklerden tek kullanımlık silme iznini açıp model silme düğmesine basın.
+Mevcut sensörler, preset'ler, servisler ve açık pencere koruması korunur.
+
+See [implementation status and device validation](docs/ADAPTIVE_HEATING_STATUS.md)
+and [the full development specification](docs/ADAPTIVE_HEATING.md). Existing Recorder
+states and report summaries are not silently accepted as trusted thermal training.
+This is an opt-in prerelease for testing through Home Assistant; stable release and active control remain separate.
+
+
+### Historical report bootstrap (1.1.0b4)
+
+While learning is enabled, the engine now reads the already-fetched sparse Cosa
+report and recognizes its observed `outsideTemperature` field. It reconstructs
+bounded five-minute training windows from actual room/weather/target and boiler
+events. Unknown gaps, conflicts, lost pairing and target changes are rejected.
+
+When enough physically plausible data exists, a report model can seed read-only
+predictions immediately. Diagnostics identify it as `cosa_report_provisional`;
+it is never control-ready. Historical calibration and event continuity remain
+uncertain. Retrospective fit errors on interpolated report windows do not prove
+prospective accuracy. A current live-regime model takes priority when available.
+
+Live and reconstructed windows share a bounded local store, with live measurements
+winning UTC overlaps. Their unknown regimes are fitted separately. Reports are
+re-examined at most every 30 minutes, without any extra Cosa request. The default
+report currently observed covers about 24 hours; 30/60/90 day API parameters remain
+unverified. Retention settings govern local accumulation, not cloud query periods.
+
+The history sample sensor counts derived windows, not independent raw measurements.
+Resetting the model or changing known configuration prevents an old report from
+re-seeding the model across that cutoff. If the report is inadequate, live learning
+continues. No average, total runtime or current forecast replaces missing past data.
+
+
+### Initial rate model (1.1.0b5)
+
+The fitter now solves bounded ridge least squares with coupled coefficients. If
+heat loss lies on the zero boundary, the result is explicitly an **initial rate
+model**, not an identified RC house model. Its heat-loss sensor remains unknown,
+readiness stays false, and weather-aware preheat/MPC plans remain unavailable.
+A rate-baseline forecast uses persistence at horizons where its retrospective
+error does not beat persistence; forecast attributes disclose the basis. A
+15-minute rate forecast is unvalidated separately, and the 120-minute fallback
+is always persistence. No calibrated prediction intervals are claimed.
+
+The house-specific retrospective result is not a prospective accuracy guarantee.
+Model type, source and per-horizon basis are visible in HA. Existing live samples
+and ordinary Cosa control remain unchanged. No automatic device writes are enabled.
+
+
+### Ready-to-view sensors and durable validation (1.1.0b6)
+
+All adaptive sensors are enabled by default. New installations do not require
+individually enabling forecasts, model quality or sample counters. Upgrades also
+enable adaptive sensors previously disabled by the integration; deliberate user
+disables and legacy sensor preferences are preserved. Learning itself still starts
+off and reads coordinator data independently of entity visibility or Recorder.
+
+Completed 30/60-minute prospective outcomes survive restart for up to seven days
+and 400 records per thermostat. Pending predictions are discarded on restart;
+missing measurements or connection gaps are never filled in as validation data.
+Historical report holdout and independent future observations remain separate.
+
+MAE sensors report all valid published forecasts, including those where the
+heating-request scenario changed. Their attributes show signed bias (prediction
+minus observation), empirical 90th-percentile absolute error, persistence MAE,
+scenario-matched count and last observation time. Separate count sensors make an
+unknown error with zero samples understandable. Only scenario-matched model
+predictions contribute to readiness; persistence fallback does not certify a model.
+Records from different regimes, model kinds or live/report sources do not mix.
+Outcomes include the coefficients used at issue time. Forecast origins are five
+minutes apart and their horizons overlap; counts are not independent experiments.
+
+Türkçe: Adaptif sensörler artık varsayılan etkindir. Motor sensörlerden değil Cosa
+coordinator verisinden öğrenir. Yalnız öğrenmeyi bir kez seçmek yeterlidir. İleri
+hata ve örnek sayıları yeniden başlatmada korunur; henüz gerçekleşmemiş tahminler
+ve bağlantı boşlukları doğrulama sonucu sayılmaz. İlk hız modeli ve doğrulanmamış
+cihaz yetenekleri aktif kontrole izin vermez.

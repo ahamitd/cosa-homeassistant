@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from datetime import timedelta
 from typing import Any, Optional
@@ -13,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .adaptive.engine import AdaptiveEngine
 from .api import CosaAPI, CosaAPIError
 from .const import DOMAIN, MODE_AUTO, MODE_SCHEDULE, MODE_TURBO, MODE_VENTILATION, OPTION_HOME
 
@@ -21,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 # Stabil polling - WebSocket problemi çözülünce eklenecek
 UPDATE_INTERVAL = timedelta(seconds=15)  # 15 saniye optimal
 
-PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.NUMBER]
+PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.SELECT, Platform.BUTTON]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -64,12 +66,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise UpdateFailed(f"API hatası: {err}") from err
     
     # Coordinator oluştur - stabil polling
+    coordinator_kwargs = {}
+    if "config_entry" in inspect.signature(DataUpdateCoordinator).parameters:
+        coordinator_kwargs["config_entry"] = entry
     coordinator = DataUpdateCoordinator(
         hass,
         _LOGGER,
         name="COSA",
         update_method=async_update_data,
         update_interval=UPDATE_INTERVAL,
+        **coordinator_kwargs,
     )
     
     await coordinator.async_config_entry_first_refresh()
@@ -370,7 +376,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as err:
         _LOGGER.debug("Entity category migration check: %s", err)
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.adaptive = AdaptiveEngine(hass, entry, coordinator)
+    # Existing commands keep their payloads and routing. Observational attribution
+    # happens before/after the request; adaptive code cannot invoke these methods.
+    from functools import wraps
+
+    def observe_manual(method, name):
+        @wraps(method)
+        async def observed(*args, **kwargs):
+            engine = coordinator.adaptive
+            engine.manual_requested()
+            generation = engine.manual_sequence
+            result = await method(*args, **kwargs)
+            if result and generation == engine.manual_sequence and name == "async_set_mode":
+                mode = args[0] if args else kwargs.get("mode")
+                profile = args[1] if len(args) > 1 else kwargs.get("option")
+                if mode == "manual":
+                    engine.manual_confirmable(profile)
+            return result
+        return observed
+
+    for name in ("async_set_mode", "async_set_turbo", "async_set_ventilation",
+                 "async_cancel_timer_mode", "async_set_temperatures", "async_set_preset_temperature",
+                 "async_set_open_window", "async_set_open_window_duration", "async_set_calibration",
+                 "async_set_combi_range"):
+        setattr(coordinator, name, observe_manual(getattr(coordinator, name), name))
+
+    from .adaptive.registry import enable_adaptive_sensors
+    enable_adaptive_sensors(hass, entry)
+    await coordinator.adaptive.start()
+    from .adaptive.beta import register
+    register(hass)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        await coordinator.adaptive.stop()
+        raise
     
     return True
 
@@ -380,6 +422,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     
     if unload_ok:
+        await hass.data[DOMAIN][entry.entry_id]["coordinator"].adaptive.stop()
         hass.data[DOMAIN].pop(entry.entry_id)
     
     return unload_ok
+
+
+async def _async_options_updated(hass, entry):
+    """Reload entry once; listeners and stores are closed in unload."""
+    await hass.config_entries.async_reload(entry.entry_id)

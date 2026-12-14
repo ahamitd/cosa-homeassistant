@@ -33,6 +33,7 @@ async def async_setup_entry(
         CosaHeatingSensor(coordinator, config_entry),
     ]
     
+    entities.append(CosaAdaptiveReady(coordinator, config_entry, "adaptive_control_ready"))
     async_add_entities(entities)
 
 
@@ -83,3 +84,14 @@ class CosaHeatingSensor(CosaBaseBinarySensor):
     @property
     def is_on(self) -> bool:
         return self._endpoint.get("combiState") == "on"
+
+
+from .adaptive.entity import AdaptiveEntity
+
+
+class CosaAdaptiveReady(AdaptiveEntity, BinarySensorEntity):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def is_on(self):
+        return False

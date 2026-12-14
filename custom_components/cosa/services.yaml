@@ -68,3 +68,14 @@ set_schedule:
 set_auto:
   name: Otomatik Moda Geç
   description: Cosa termostatı otomatik plana geçirir.
+
+beta_summary:
+  name: Beta özetini oluştur
+  description: Sonuçları yerel olarak gösterir. Cihaza veya başka bir sunucuya göndermez.
+  fields:
+    config_entry_id:
+      name: Cosa entegrasyonu
+      description: Birden fazla Cosa kurulumu varsa birini seçin.
+      selector:
+        config_entry:
+          integration: cosa

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import time
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -63,6 +63,7 @@ async def async_setup_entry(
         CosaNetworkQualitySensor(coordinator, config_entry),
     ]
     
+    entities.extend(adaptive_sensors(coordinator, config_entry))
     async_add_entities(entities)
 
 
@@ -562,3 +563,99 @@ class CosaNetworkQualitySensor(CosaReportBaseSensor):
             "quality_level": self._stats.get("networkQuality"),
             "offline_seconds": self._stats.get("offlineFor", 0),
         }
+
+
+from .adaptive.entity import AdaptiveEntity
+
+# Conditional forecasts do not receive measurement state_class or long-term statistics.
+ADAPTIVE_SENSORS = {
+    'adaptive_forecast_age': ('min', SensorDeviceClass.DURATION),
+    'adaptive_today_heat_request': ('h', SensorDeviceClass.DURATION),
+    'adaptive_cycles_today': (None, None),
+    'adaptive_status': (None, None),
+    'adaptive_last_decision': (None, None),
+    'adaptive_model_quality': (None, None),
+    'adaptive_model_kind': (None, None),
+    'adaptive_valid_samples': (None, None),
+    'adaptive_history_samples': (None, None),
+    'adaptive_learning_days': ('d', SensorDeviceClass.DURATION),
+    'adaptive_heat_loss': ('1/h', None),
+    'adaptive_response_delay': ('min', SensorDeviceClass.DURATION),
+    'adaptive_heating_rate': ('°C/h', None),
+    'adaptive_cooling_rate': ('°C/h', None),
+    'adaptive_time_to_target': ('min', SensorDeviceClass.DURATION),
+    'adaptive_prediction_15m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_30m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_60m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_prediction_120m': ('°C', SensorDeviceClass.TEMPERATURE),
+    'adaptive_mae_30m': ('°C', None),
+    'adaptive_mae_60m': ('°C', None),
+    'adaptive_validation_samples_30m': (None, None),
+    'adaptive_validation_samples_60m': (None, None),
+    'adaptive_observed_24h': ('min', SensorDeviceClass.DURATION),
+    'adaptive_comfort_24h': ('%', None),
+    'adaptive_request_24h': ('min', SensorDeviceClass.DURATION),
+    'adaptive_coast_start': (None, SensorDeviceClass.TIMESTAMP),
+    'adaptive_next_preheat': (None, SensorDeviceClass.TIMESTAMP),
+    'adaptive_next_comfort': (None, SensorDeviceClass.TIMESTAMP),
+    'adaptive_habit_suggestion': (None, None),
+    'adaptive_inertia': ('°C', None),
+    'adaptive_hysteresis_suggestion': (None, None),
+}
+
+
+def adaptive_sensors(coordinator, entry):
+    return [CosaAdaptiveSensor(coordinator, entry, key) for key in ADAPTIVE_SENSORS]
+
+
+class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
+    _attr_entity_registry_enabled_default = True
+
+    def __init__(self, coordinator, entry, key):
+        super().__init__(coordinator, entry, key)
+        self._attr_native_unit_of_measurement, self._attr_device_class = ADAPTIVE_SENSORS[key]
+        if key == 'adaptive_status':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['disabled', 'collecting', 'validating', 'ready', 'degraded', 'unavailable']
+        elif key == 'adaptive_last_decision':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['disabled', 'data_unavailable', 'analysis_failed', 'storage_invalid', 'model_not_ready', 'active_control_unavailable', 'fallback_both', 'fallback_30', 'fallback_60', 'outside_range', 'forecast_error', 'target_already_reached', 'outside_planning_horizon', 'no_upward_transition', 'forecast_unavailable', 'shadow_preheat', 'unreachable_within_limit']
+        elif key == 'adaptive_model_kind':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['rc', 'rate_baseline']
+        elif key == 'adaptive_model_quality':
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ['low', 'medium', 'high']
+
+    @property
+    def native_value(self):
+        value = self.engine.metrics.get(self._key)
+        if type(value) is float:
+            # Avoid recording insignificant floating-point changes every poll.
+            precision = 4 if self._key == 'adaptive_heat_loss' else 2
+            return round(value, precision)
+        return value
+
+    @property
+    def extra_state_attributes(self):
+        if self._key.startswith(('adaptive_mae_', 'adaptive_validation_samples_')):
+            horizon = 30 if self._key.endswith('30m') else 60
+            return self.engine.validation_summary.get(horizon, {'samples': 0, 'reason': 'waiting_for_future_observations'})
+        if self._key in ('adaptive_comfort_24h', 'adaptive_request_24h', 'adaptive_observed_24h'):
+            return self.engine.comfort.report(time.time())
+        if self._key == 'adaptive_coast_start':
+            return self.engine.coasting or {'control_allowed': False}
+        if self._key == 'adaptive_model_kind':
+            return {'source': self.engine.model_source, 'regulation_preview': self.engine.comparison,
+                    'heat_loss_identified': self.engine.model is not None and self.engine.model.kind == 'rc' and not self.engine.model.constrained}
+        if self._key.startswith('adaptive_prediction_'):
+            horizon = int(self._key.removeprefix('adaptive_prediction_').removesuffix('m'))
+            basis = self.engine.prediction_basis.get(horizon)
+            return {'basis': basis, 'scenario': 'constant_temperature' if basis == 'persistence_model_not_better'
+                    else 'current_request_continues' if basis else None,
+                    'comparison': self.engine.validation_summary.get(horizon, {}).get('comparison', 'not_evaluated')}
+        if self._key == 'adaptive_last_decision':
+            return {'control_allowed': False, 'basis_30m': self.engine.prediction_basis.get(30),
+                    'basis_60m': self.engine.prediction_basis.get(60),
+                    'eta_scenario': 'continuous_heat', 'forecast_schema': 'unverified'}
+        return None

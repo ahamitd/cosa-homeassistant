@@ -272,7 +272,7 @@ class CosaCombiWorkRangeNumber(CoordinatorEntity, NumberEntity):
         high = self._endpoint.get("pidWindowHigh")
         if high is None:
             high = self._endpoint.get("combiSettings", {}).get("pidWindowHigh", 0.2)
-        result = await self.coordinator.async_set_combi_range(value, float(high or 0.2))
+        result = await self.coordinator.async_set_combi_range(value, float(high if high is not None else 0.2))
         if not result:
             self._optimistic_value = None
             self.async_write_ha_state()
@@ -331,7 +331,7 @@ class CosaCombiStopRangeNumber(CoordinatorEntity, NumberEntity):
         low = self._endpoint.get("pidWindowLow")
         if low is None:
             low = self._endpoint.get("combiSettings", {}).get("pidWindowLow", 0.1)
-        result = await self.coordinator.async_set_combi_range(float(low or 0.1), value)
+        result = await self.coordinator.async_set_combi_range(float(low if low is not None else 0.1), value)
         if not result:
             self._optimistic_value = None
             self.async_write_ha_state()
