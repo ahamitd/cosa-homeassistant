@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 
 from .collector import Collector
+from .comfort import Comfort
 from .regulation import compare, coast
 from .command_gateway import CommandGateway
 from .forecast import Forecast, number
@@ -42,6 +43,7 @@ class AdaptiveEngine:
             self.retention = 90
         self.storage = AdaptiveStorage(hass, entry)
         self.collector = Collector()
+        self.comfort = Comfort(entry.options.get('adaptive_comfort_tolerance', .2))
         self.gateway = CommandGateway()
         self.return_observer = ReturnObserver()
         self.windows, self.events, self.predictions = [], [], []
@@ -77,6 +79,7 @@ class AdaptiveEngine:
         if self.mode == 'off':
             return
         self.windows, self.events, self.predictions = await self.storage.load(time.time(), self.retention)
+        self.comfort.restore(self.storage.comfort_data, time.time())
         self.validation_records = self.storage.validation_records
         self._report_reset_after = self.storage.history_reset_after
         live = [row for row in self.windows if not is_report(row)]
@@ -104,6 +107,7 @@ class AdaptiveEngine:
             self.preview = self.comparison = self.coasting = None
             self.recommendation = {}
             self.return_observer.gap()
+            self.comfort.previous = None
             self.collector.reset()
             for prediction in self.predictions:
                 prediction['scenario_valid'] = False
@@ -178,6 +182,7 @@ class AdaptiveEngine:
                 prediction['evaluated'] = True
         self.validation_records = [r for r in self.validation_records[-MAX_RECORDS:]
                                    if r['observed'] >= now - MAX_AGE]
+        self.comfort.observe(sample)
         self.windows.extend(self.collector.push(sample))
         cutoff = now - self.retention * 86400
         self.windows = [row for row in self.windows[-MAX_WINDOWS:] if row.timestamp >= cutoff]
@@ -221,12 +226,12 @@ class AdaptiveEngine:
                     self._last_fit = 0
             if not self._closed:
                 self._publish(time.time())
-                key = (self._validation_revision, self._report_reset_after, len(self.windows), self.windows[0].timestamp if self.windows else None,
+                key = (int(now // 300), self._validation_revision, self._report_reset_after, len(self.windows), self.windows[0].timestamp if self.windows else None,
                        self.windows[-1].timestamp if self.windows else None,
                        len(self.events), self.events[-1]['timestamp'] if self.events else None)
                 if key != self._persisted_key:
                     self._cached_payload = await self.hass.async_add_executor_job(
-                        self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records))
+                        self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records), self.comfort.snapshot())
                     if not self._closed:
                         self._persisted_key = key
                         self.storage.schedule(lambda: self._cached_payload)
@@ -253,6 +258,9 @@ class AdaptiveEngine:
         self.plan = {}
         self.prediction_basis = {}
         self.validation_summary = {}
+        report = self.comfort.report(now)
+        self.metrics['adaptive_comfort_24h'] = report['in_band_percent']
+        self.metrics['adaptive_request_24h'] = report['request_minutes']
         if self.forecast:
             self.metrics['adaptive_forecast_age'] = max(0., (now - self.forecast.received) / 60)
         local = datetime.fromtimestamp(now, ZoneInfo(self.hass.config.time_zone))
@@ -308,6 +316,8 @@ class AdaptiveEngine:
         if early and sample.target is not None and model.kind == 'rc':
             self.preview = mpc_preview(model, self.forecast, now, sample.indoor, sample.target,
                                        tolerance, self.entry.options.get('adaptive_strategy', 'balanced'), self._q)
+            if self.preview is None:
+                self.preview = {'control_allowed': False, 'reason': 'no_valid_comfort_preview'}
         if now - self._last_prediction >= 300:
             self._last_prediction = now
             for horizon in (30, 60):
@@ -326,13 +336,13 @@ class AdaptiveEngine:
             if transition:
                 comfort, profile = transition
                 target = number(self.coordinator.data.get('endpoint', {}).get(profile + 'Temperature'), 5, 32)
-                if target is not None and early:
+                if target is not None and early and ready:
                     self.coasting = coast(model, self.forecast, now, sample, self._q, comfort, target, tolerance)
                     if self.coasting:
                         self.metrics['adaptive_coast_start'] = datetime.fromtimestamp(self.coasting['stop'], timezone.utc)
                 if target is not None and anticipate:
                     self.plan = preheat(model, self.forecast, now, sample.indoor, sample.target,
-                                        comfort, target, self.entry.options.get('adaptive_max_preheat', 180), self._q)
+                                        comfort, target, self.entry.options.get('adaptive_max_preheat', 180), self._q, tolerance)
                     self.metrics['adaptive_next_comfort'] = datetime.fromtimestamp(comfort, timezone.utc)
                     if 'start' in self.plan:
                         self.metrics['adaptive_next_preheat'] = datetime.fromtimestamp(self.plan['start'], timezone.utc)
@@ -355,7 +365,7 @@ class AdaptiveEngine:
             self._pending_preference = {'timestamp': time.time(), 'profile': profile}
 
     async def _payload(self):
-        return await self.hass.async_add_executor_job(self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records))
+        return await self.hass.async_add_executor_job(self.storage.payload, list(self.windows), list(self.events), [], list(self.validation_records), self.comfort.snapshot())
 
     async def recalculate(self):
         """Analyze existing measurements; a button press is not a new observation."""
@@ -369,6 +379,7 @@ class AdaptiveEngine:
 
     async def reset(self):
         self.manual_requested()
+        self.comfort = Comfort(self.comfort.tolerance)
         self.return_observer = ReturnObserver()
         if self._task and not self._task.done():
             self._task.cancel()
@@ -414,6 +425,7 @@ class AdaptiveEngine:
 
     def diagnostics(self):
         return {'mode': self.mode, 'metrics': {k: v.isoformat() if isinstance(v, datetime) else v for k, v in self.metrics.items()},
+                'comfort_24h': self.comfort.report(time.time()),
                 'timer_readback': self.return_observer.status,
                 'capabilities': capabilities(), 'blockers': control_blockers(self.sample),
                 'history': self.history, 'recorder_history': self.recorder_history, 'model_source': self.model_source, 'model': asdict(self.model) if self.model else None,

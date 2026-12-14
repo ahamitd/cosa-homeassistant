@@ -161,6 +161,12 @@
       "adaptive_mae_60m": {
         "name": "Prospective MAE 60 min"
       },
+      "adaptive_comfort_24h": {
+        "name": "Time in comfort band (24 h)"
+      },
+      "adaptive_request_24h": {
+        "name": "Heating request (24 h)"
+      },
       "adaptive_coast_start": {
         "name": "Suggested early stop time"
       },
@@ -269,6 +275,16 @@
     }
   },
   "services": {
+    "beta_summary": {
+      "name": "Create beta summary",
+      "description": "Return local statistics without uploading them.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Cosa",
+          "description": "Select one if multiple entries are configured."
+        }
+      }
+    },
     "set_preset_mode": {
       "name": "Preset Modu Ayarla",
       "description": "Termostat preset modunu değiştirir"

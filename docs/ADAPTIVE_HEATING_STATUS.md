@@ -1,7 +1,7 @@
 # Adaptive heating implementation and verification
 
 Base: `main` at `e5a5e130aa0067d67ee31a92134b2cc2c21e94da`.
-Branch: `feature/adaptive-heating`. The 1.1.0b7 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
+Branch: `feature/adaptive-heating`. The 1.1.0b8 package is a read-only shadow beta, not an active-control or stable release. Config entry version, domain, HACS minimum and existing preset/unique IDs are preserved.
 
 ## Implemented behavior
 

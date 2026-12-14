@@ -257,7 +257,9 @@ Katkılarınızı bekliyoruz! Lütfen [CONTRIBUTING.md](CONTRIBUTING.md) dosyas�
 
 ⭐ Bu projeyi beğendiyseniz yıldız vermeyi unutmayın!
 
-## Adaptive heating — v1.1.0b7 shadow beta
+## Adaptive heating — v1.1.0b8 shadow beta
+
+[TR · Konfor, ısıtma talebi ve gönüllü beta özeti](docs/RELEASE_NOTES_1.1.0b8.md)
 
 [TR · Ön ısıtma, erken durdurma, PID karşılaştırması ve doğrulama](docs/RELEASE_NOTES_1.1.0b7.md)
 

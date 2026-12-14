@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -591,6 +592,8 @@ ADAPTIVE_SENSORS = {
     'adaptive_mae_60m': ('°C', None),
     'adaptive_validation_samples_30m': (None, None),
     'adaptive_validation_samples_60m': (None, None),
+    'adaptive_comfort_24h': ('%', None),
+    'adaptive_request_24h': ('min', SensorDeviceClass.DURATION),
     'adaptive_coast_start': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_next_preheat': (None, SensorDeviceClass.TIMESTAMP),
     'adaptive_next_comfort': (None, SensorDeviceClass.TIMESTAMP),
@@ -634,6 +637,8 @@ class CosaAdaptiveSensor(AdaptiveEntity, SensorEntity):
         if self._key.startswith(('adaptive_mae_', 'adaptive_validation_samples_')):
             horizon = 30 if self._key.endswith('30m') else 60
             return self.engine.validation_summary.get(horizon, {'samples': 0, 'reason': 'waiting_for_future_observations'})
+        if self._key in ('adaptive_comfort_24h', 'adaptive_request_24h'):
+            return self.engine.comfort.report(time.time())
         if self._key == 'adaptive_coast_start':
             return self.engine.coasting or {'control_allowed': False}
         if self._key == 'adaptive_model_kind':

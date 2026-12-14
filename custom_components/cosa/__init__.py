@@ -405,6 +405,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .adaptive.registry import enable_adaptive_sensors
     enable_adaptive_sensors(hass, entry)
     await coordinator.adaptive.start()
+    from .adaptive.beta import register
+    register(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

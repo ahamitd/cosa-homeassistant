@@ -3,7 +3,7 @@ from .predictor import simulate
 from .thermal_model import advance
 
 
-def preheat(model, forecast, now, indoor, current_target, target_time, target, max_minutes=180, q=0.):
+def preheat(model, forecast, now, indoor, current_target, target_time, target, max_minutes=180, q=0., tolerance=.2):
     horizon = (target_time - now) / 60
     if target <= indoor:
         return {'reason': 'target_already_reached'}
@@ -32,7 +32,11 @@ def preheat(model, forecast, now, indoor, current_target, target_time, target, m
         for left, right, outdoor in reversed(steps):
             endpoint, residual = advance(model, endpoint, outdoor, float(left >= start),
                                          (right - left) / 60, residual)
-        if endpoint >= target:
+            if endpoint > target + tolerance or (left < start and endpoint < current_target - tolerance):
+                break
+        else:
+            if endpoint < target:
+                continue
             return {'reason': 'shadow_preheat', 'start': now + start * 60,
                     'comfort': target_time, 'target': target,
                     'duration': horizon - start, 'predicted': endpoint,
@@ -43,17 +47,28 @@ def preheat(model, forecast, now, indoor, current_target, target_time, target, m
 
 def mpc_preview(model, forecast, now, indoor, target, tolerance=.2, strategy='balanced', q=0.):
     """Compare bounded continuous-heat-then-off scenarios, never native device promises."""
-    weights = {'comfort': (10., .1), 'balanced': (5., .5), 'eco': (5., 1.)}
-    comfort_weight, runtime_weight = weights.get(strategy, weights['balanced'])
+    low, high = target - tolerance, target + tolerance
+    # A cold room must reach the band as quickly as uninterrupted heating.
+    full, _ = simulate(model, forecast, now, indoor, 1., 120, q=q)
+    if len(full) != 24:
+        return None
+    recovery = 0 if indoor >= low else next((m for m, t in full.items() if t >= low), None)
+    if recovery is None:
+        return None
     best = None
     for stop in range(0, 121, 10):
         values, _ = simulate(model, forecast, now, indoor, lambda minute: minute <= stop, 120, q=q)
-        if len(values) != 24:
+        if len(values) != 24 or any(t > high or (m >= recovery and t < low)
+                                    for m, t in values.items()):
             continue
-        discomfort = sum(max(0., abs(value - target) - tolerance) ** 2 / 12 for value in values.values())
-        score = comfort_weight * discomfort + runtime_weight * stop / 60 + (.1 if stop else 0.)
-        candidate = {'stop_after_minutes': stop, 'score': score, 'heat_request_hours': stop/60,
-                     'control_allowed': False, 'scenario': 'continuous_heat_then_off'}
+        # Only feasible trajectories compete. Economy cannot buy extra cold minutes.
+        deviation = sum(abs(t - target) for t in values.values()) / 24
+        score = {'comfort': deviation, 'balanced': deviation + tolerance * stop / 120,
+                 'eco': stop / 120}.get(strategy, deviation)
         if best is None or score < best['score']:
-            best = candidate
+            best = {'stop_after_minutes': stop, 'score': score, 'heat_request_hours': stop / 60,
+                    'recovery_minutes': recovery, 'lowest_after_recovery': min(
+                        t for m, t in values.items() if m >= recovery),
+                    'peak': max(values.values()), 'control_allowed': False,
+                    'scenario': 'continuous_heat_then_off'}
     return best

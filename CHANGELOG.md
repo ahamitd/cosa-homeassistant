@@ -1,3 +1,13 @@
+## 1.1.0b8 — Comfort and heating request
+
+- Pair measured time in the target band with request minutes on the same observed intervals. Retain 24 hours of aggregates across restart.
+- Filter infeasible plans before comparing runtime. Validate the model before suggesting early stops at a setback.
+- Add a local response-only beta summary and restore blank 15/120 minute forecast names. Preserve custom labels and user disables.
+
+## 1.1.0b7 — Local regulation preview
+
+- Compare PID and hysteresis, track fallback and candidate errors separately, and observe timer readbacks. See the b7 release notes.
+
 ## 1.1.0b6 — 2026-12-12 — visible sensors and durable prospective validation
 
 - Enable every adaptive sensor by default; upgrade integration-disabled adaptive sensors while preserving user disables and legacy IDs/preferences.

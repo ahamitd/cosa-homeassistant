@@ -196,7 +196,8 @@ async def test_engine_ready_forecasts_preheat_and_drift(context):
     assert engine.metrics['adaptive_prediction_30m'] > 22
     assert engine.plan['control_allowed'] is False
     assert engine.metrics['adaptive_time_to_target'] == 0  # Current sleep target already met.
-    assert engine.preview is not None
+    # Already 2 C above the sleep target. No scenario can respect the band immediately.
+    assert engine.preview == {'control_allowed': False, 'reason': 'no_valid_comfort_preview'}
     engine.validation_records = [record(now, h, error=e, baseline=b, regime=engine.sample.regime)
                                  for h, e, b in ((30, .5, .3), (60, .8, .5)) for _ in range(20)]
     engine._publish(now)

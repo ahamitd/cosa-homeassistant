@@ -144,22 +144,28 @@
         "name": "Sürekli ısıtmada hedefe kalan süre"
       },
       "adaptive_prediction_15m": {
-        "name": "15 dakika sıcaklık tahmini"
+        "name": "15 dakika sonraki sıcaklık tahmini"
       },
       "adaptive_prediction_30m": {
-        "name": "30 dakika sıcaklık tahmini"
+        "name": "30 dakika sonraki sıcaklık tahmini"
       },
       "adaptive_prediction_60m": {
-        "name": "60 dakika sıcaklık tahmini"
+        "name": "60 dakika sonraki sıcaklık tahmini"
       },
       "adaptive_prediction_120m": {
-        "name": "120 dakika sıcaklık tahmini"
+        "name": "120 dakika sonraki sıcaklık tahmini"
       },
       "adaptive_mae_30m": {
         "name": "30 dakika ileri MAE"
       },
       "adaptive_mae_60m": {
         "name": "60 dakika ileri MAE"
+      },
+      "adaptive_comfort_24h": {
+        "name": "Konfor aralığında geçen süre (24 saat)"
+      },
+      "adaptive_request_24h": {
+        "name": "Isıtma talebi (24 saat)"
       },
       "adaptive_coast_start": {
         "name": "Önerilen erken durdurma zamanı"
@@ -269,6 +275,16 @@
     }
   },
   "services": {
+    "beta_summary": {
+      "name": "Beta özetini oluştur",
+      "description": "Yalnızca yerel özet döndürür. Veri göndermez.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Cosa",
+          "description": "Birden fazla kurulum varsa birini seçin."
+        }
+      }
+    },
     "set_preset_mode": {
       "name": "Preset Modu Ayarla",
       "description": "Termostat preset modunu değiştirir"

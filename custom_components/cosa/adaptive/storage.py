@@ -74,6 +74,7 @@ class AdaptiveStorage:
         self.reason = None
         self._pending = False
         self.history_reset_after = 0.0
+        self.comfort_data = None
         self.validation_records = []
         self.validation_reason = None
 
@@ -90,15 +91,18 @@ class AdaptiveStorage:
             except (ValueError, TypeError):
                 self.validation_records = []
                 self.validation_reason = 'validation_invalid'
-            return await self.hass.async_add_executor_job(decode, raw, now, retention)
+            decoded = await self.hass.async_add_executor_job(decode, raw, now, retention)
+            self.comfort_data = raw.get('comfort') if isinstance(raw, dict) else None
+            return decoded
         except Exception:
             self.reason = 'storage_invalid'
             self.validation_records = []
             return [], [], []
 
-    def payload(self, windows, events, predictions, validation=None):
+    def payload(self, windows, events, predictions, validation=None, comfort=None):
         payload = {'schema': 1, 'history_reset_after': getattr(self, 'history_reset_after', 0.0), 'windows': [asdict(row) for row in windows[-MAX_WINDOWS:]],
                    'events': events[-1000:], 'predictions': predictions[-512:]}
+        payload['comfort'] = comfort
         payload['validation'] = list(validation or [])[-MAX_RECORDS:]
         while len(json.dumps(payload, allow_nan=False).encode()) > MAX_BYTES and payload['windows']:
             payload['windows'] = payload['windows'][288:]
